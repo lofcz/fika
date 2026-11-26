@@ -336,4 +336,44 @@ describe('native pending image slots', () => {
     expect(manifest.helperTypes.FikaSetImageSourceOptions).toContain('slotId?: string')
     expect(manifest.helperTypes.FikaSetImageStatePayload).toContain('state: ImageMediaState | null')
   })
+
+  it('clears stale mediaState when images.update replaces src without an explicit mediaState', async () => {
+    const runtime = createAgenticApi()
+    const created = await runtime.api.elements.create({
+      slideId: 'slide_a',
+      element: {
+        id: 'img_pending_update',
+        type: 'image',
+        left: 120,
+        top: 80,
+        width: 400,
+        height: 300,
+        rotate: 0,
+        fixedRatio: true,
+        src: '',
+        mediaState: {
+          slotId: 'slot_update_test',
+          status: 'pending',
+          aspectRatio: 4 / 3,
+          fit: 'cover',
+          label: 'Generating…',
+        },
+      },
+      select: false,
+    })
+    expect(created.ok).toBe(true)
+
+    const updated = await runtime.api.execute({
+      type: 'images.update',
+      payload: {
+        slideId: 'slide_a',
+        elementId: 'img_pending_update',
+        patch: { src: 'https://example.com/replacement.png' },
+      },
+    })
+    expect(updated.ok).toBe(true)
+    const el = runtime.api.elements.get('img_pending_update', 'slide_a') as PPTImageElement
+    expect(el.src).toBe('https://example.com/replacement.png')
+    expect(el.mediaState).toBeUndefined()
+  })
 })

@@ -3902,7 +3902,16 @@ export function createAgenticApi(options: {
     patch: Partial<PPTImageElement>;
   }) => {
     const found = imageElement(stores, payload.elementId, payload.slideId);
-    return updateImageElementAt(stores, found.slideIndex, found.elementIndex, payload.patch);
+    const removeProps: Array<keyof PPTImageElement> = [];
+    if (
+      typeof payload.patch?.src === 'string' &&
+      payload.patch.src.trim() &&
+      found.element.mediaState !== undefined &&
+      (!('mediaState' in payload.patch) || payload.patch.mediaState === undefined)
+    ) {
+      removeProps.push('mediaState');
+    }
+    return updateImageElementAt(stores, found.slideIndex, found.elementIndex, payload.patch, removeProps);
   });
   register('images.setSource', setImageSource);
   register('media.resolveAsset', (payload: {
