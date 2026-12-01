@@ -50,7 +50,21 @@ export interface FikaExportMetadata {
   title?: string
   /** Extra XMP namespace for host-specific flags (PDF only). */
   xmpNamespace?: FikaExportMetadataXmpNamespace
+  /**
+   * Extra host properties, e.g. a signed provenance statement. PPTX: one text
+   * custom property per entry in `docProps/custom.xml`. PDF: one Info key per
+   * entry. Names must be XML names and must not be a key Fika or the PDF
+   * format writes itself (`AIGenerated`, `DigitalSourceType`, `Generator`,
+   * `AIStatement`, `Title`, `Creator`, `Producer`, ...).
+   */
+  properties?: Record<string, string>
 }
+
+/** Keys Fika writes from its own fields, and the standard PDF Info keys. */
+const RESERVED_PROPERTIES = new Set([
+  'aigenerated', 'digitalsourcetype', 'generator', 'aistatement',
+  'title', 'author', 'subject', 'keywords', 'creator', 'producer', 'creationdate', 'moddate', 'trapped',
+])
 
 export interface FikaExportMetadataContext {
   /** Format being written. */
@@ -115,6 +129,17 @@ export async function resolveExportMetadata(
       if (typeof entry !== 'string') throw new Error(`Invalid export metadata: xmpNamespace property "${key}" must be a string`)
     }
     metadata.xmpNamespace = { uri, prefix, properties: Object.fromEntries(entries) }
+  }
+  if (value.properties !== undefined) {
+    if (!value.properties || typeof value.properties !== 'object') throw new Error('Invalid export metadata: properties must be an object')
+    const name = /^[A-Za-z_][A-Za-z0-9._-]*$/
+    const entries = Object.entries(value.properties)
+    for (const [key, entry] of entries) {
+      if (!name.test(key)) throw new Error(`Invalid export metadata: property "${key}" is not an XML name`)
+      if (RESERVED_PROPERTIES.has(key.toLowerCase())) throw new Error(`Invalid export metadata: property "${key}" is written by Fika itself`)
+      if (typeof entry !== 'string') throw new Error(`Invalid export metadata: property "${key}" must be a string`)
+    }
+    if (entries.length) metadata.properties = Object.fromEntries(entries)
   }
   return metadata
 }

@@ -110,6 +110,17 @@ describe('export metadata resolver', () => {
     await expect(resolveExportMetadata(() => ({ ...METADATA, xmpNamespace: { uri: 'x', prefix: 'ok', properties: { 'bad name': 'v' } } }), context)).rejects.toThrow('bad name')
     await expect(resolveExportMetadata(() => { throw new Error('entitlement lookup failed') }, context)).rejects.toThrow('entitlement lookup failed')
   })
+
+  it('keeps host properties and refuses names it writes itself', async () => {
+    const context = { format: 'pptx' as const, title: '' }
+    const properties = { AIMark: 'ai-mark:v1:abc.def.ghi' }
+    expect((await resolveExportMetadata(() => ({ ...METADATA, properties }), context))?.properties).toEqual(properties)
+    expect(await resolveExportMetadata(() => ({ ...METADATA, properties: {} }), context)).toEqual(METADATA)
+    await expect(resolveExportMetadata(() => ({ ...METADATA, properties: { Generator: 'x' } }), context)).rejects.toThrow('Generator')
+    await expect(resolveExportMetadata(() => ({ ...METADATA, properties: { producer: 'x' } }), context)).rejects.toThrow('producer')
+    await expect(resolveExportMetadata(() => ({ ...METADATA, properties: { 'bad name': 'x' } }), context)).rejects.toThrow('bad name')
+    await expect(resolveExportMetadata(() => ({ ...METADATA, properties: { Mark: 1 as unknown as string } }), context)).rejects.toThrow('Mark')
+  })
 })
 
 describe('pptx export metadata', () => {
@@ -176,6 +187,31 @@ describe('pptx export metadata', () => {
     const labeled = await applyPptxExportMetadata(await buildDeck(), { ...METADATA, generator: 'A&B <Bot>', statement: 'Made by "A&B"' })
     expect(await part(labeled, 'docProps/app.xml')).toContain('<Application>A&amp;B &lt;Bot&gt;</Application>')
     expect(await part(labeled, 'docProps/core.xml')).toContain('<dc:description>Made by &quot;A&amp;B&quot;</dc:description>')
+  })
+})
+
+describe('host properties', () => {
+  const properties = { AIMark: 'ai-mark:v1:eyJhbGciOiJFUzI1NiJ9.eyJ2IjoxfQ.c2ln', Batch: 'jaro & léto <2026>' }
+
+  it('writes them as PPTX custom properties, once, beside the built-in ones', async () => {
+    const once = await applyPptxExportMetadata(await buildDeck(), { ...METADATA, properties })
+    const twice = await applyPptxExportMetadata(once, { ...METADATA, properties: { ...properties, AIMark: 'ai-mark:v1:second' } })
+    await assertPptxMetadata(twice)
+    const custom = await part(twice, 'docProps/custom.xml')
+    expect(custom).toContain('name="AIMark"><vt:lpwstr>ai-mark:v1:second</vt:lpwstr></property>')
+    expect(custom).toContain('name="Batch"><vt:lpwstr>jaro &amp; léto &lt;2026&gt;</vt:lpwstr></property>')
+    expect(count(custom, 'name="AIMark"')).toBe(1)
+    expect(custom).not.toContain('eyJhbGciOiJFUzI1NiJ9')
+  })
+
+  it('writes them as PDF Info keys', async () => {
+    const pdf = await PDFDocument.create()
+    pdf.addPage()
+    applyPdfExportMetadata(pdf, { ...METADATA, properties })
+    const loaded = await PDFDocument.load(await pdf.save(), { updateMetadata: false })
+    assertPdfMetadata(loaded)
+    expect(infoText(loaded, 'AIMark')).toBe(properties.AIMark)
+    expect(infoText(loaded, 'Batch')).toBe(properties.Batch)
   })
 })
 

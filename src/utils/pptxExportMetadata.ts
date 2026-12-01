@@ -5,6 +5,7 @@
  *                         `dc:description` = statement (only when empty),
  *                         `dc:title` = title (when given)
  * - `docProps/custom.xml` `AIGenerated` (bool), `DigitalSourceType`, `Generator`
+ *                         and one text property per host `properties` entry
  * Missing parts are created together with their package relationship and
  * content-type override. Works on regenerated decks and retained source
  * packages alike; applying it twice yields the same properties.
@@ -193,6 +194,7 @@ function applyCustom(xml: string, metadata: FikaExportMetadata): string {
     ['AIGenerated', 'bool', metadata.aiGenerated ? 'true' : 'false'],
     ['DigitalSourceType', 'lpwstr', metadata.digitalSourceType],
     ['Generator', 'lpwstr', metadata.generator],
+    ...Object.entries(metadata.properties ?? {}).map(([name, value]): [string, string, string] => [name, 'lpwstr', value]),
   ]
   const names = new Set(values.map(([name]) => name))
   const blocks = new RegExp(`<${property}\\b[^>]*?(?:/>|>[\\s\\S]*?</${property}\\s*>)`, 'g')

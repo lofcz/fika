@@ -368,6 +368,7 @@ await mountFika(host, {
       prefix: 'acme',
       properties: { aiGenerated: 'True' },
     },
+    properties: { AIMark: signedStatement },             // optional; extra document properties
   }),
 })
 ```
@@ -382,8 +383,9 @@ What gets written:
 | `statement` | `dc:description`, only when the deck has none | Info `AIStatement`; XMP `dc:description` |
 | `title` | `dc:title` | Info `Title`; XMP `dc:title` |
 | `xmpNamespace` | — | `xmlns:<prefix>="<uri>"` and one `<prefix>:<name>` element per property in the XMP packet |
+| `properties` | one text custom property per entry | one Info key per entry |
 
-PPTX metadata is applied to the finished package, so regenerated decks and retained source packages are labelled identically; `docProps/custom.xml` (plus its package relationship and content-type override) is created when missing, and foreign custom properties are kept. PDF gets an uncompressed XMP metadata stream (`/Type /Metadata /Subtype /XML`) on the catalog. Values are validated (`generator` and `digitalSourceType` non-empty, `aiGenerated` boolean, XML-safe XMP prefix and property names); a resolver that throws or returns invalid metadata fails the export instead of downloading an unlabelled file. Image exports (PNG/JPEG/SVG) are not covered.
+PPTX metadata is applied to the finished package, so regenerated decks and retained source packages are labelled identically; `docProps/custom.xml` (plus its package relationship and content-type override) is created when missing, and foreign custom properties are kept. PDF gets an uncompressed XMP metadata stream (`/Type /Metadata /Subtype /XML`) on the catalog. Values are validated (`generator` and `digitalSourceType` non-empty, `aiGenerated` boolean, XML-safe XMP prefix and property names, no host property named like a key Fika or the PDF format writes itself); a resolver that throws or returns invalid metadata fails the export instead of downloading an unlabelled file. Image exports (PNG/JPEG/SVG) are not covered.
 
 Programmatic exports take the same resolver as `metadata`:
 

@@ -1,7 +1,8 @@
 /**
  * Writes host metadata (`exportMetadata`) into a pdf-lib document before save:
  * - Info `Creator` / `Producer` = generator, `Title` = title (when given)
- * - custom Info keys `AIGenerated`, `DigitalSourceType`, `AIStatement`
+ * - custom Info keys `AIGenerated`, `DigitalSourceType`, `AIStatement` and one
+ *   per host `properties` entry
  * - an XMP metadata stream on the catalog with `xmp:CreatorTool`,
  *   `pdf:Producer`, `dc:title`, `dc:description` (statement),
  *   `Iptc4xmpExt:DigitalSourceType` and the host's optional custom namespace.
@@ -76,6 +77,7 @@ export function applyPdfExportMetadata(pdf: PDFDocument, metadata: FikaExportMet
   info.set(PDFName.of('AIGenerated'), pdfText(metadata.aiGenerated ? 'true' : 'false'))
   info.set(PDFName.of('DigitalSourceType'), pdfText(metadata.digitalSourceType))
   if (metadata.statement) info.set(PDFName.of('AIStatement'), pdfText(metadata.statement))
+  for (const [name, value] of Object.entries(metadata.properties ?? {})) info.set(PDFName.of(name), pdfText(value))
   const xmp = new TextEncoder().encode(buildExportXmp(metadata, options))
   const stream = pdf.context.stream(xmp, { Type: 'Metadata', Subtype: 'XML', Length: xmp.length })
   pdf.catalog.set(PDFName.of('Metadata'), pdf.context.register(stream))
