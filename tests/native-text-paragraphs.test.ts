@@ -118,4 +118,19 @@ describe('native text paragraph semantics', () => {
     expect(result[0].staticHeight).toBeGreaterThan(result[2].staticHeight)
     for (const row of result) expect(row.sessionHeight).toBe(row.staticHeight)
   })
+
+  it('underlines link runs like the editor, unless the link removes it', async () => {
+    const runs = await page.evaluate(() => {
+      const text = window.__nativeTextFit
+      const html = '<ul><li><p><a href="https://example.org/a">Odkaz</a> a text</p></li>'
+        + '<li><p><a href="https://example.org/b" style="text-decoration:none">Bez linky</a></p></li></ul>'
+      return text.extractFitBlocksFromHtml(html, { defaultFontFamily: 'Arial' }).blocks
+        .flatMap(block => block.runs.map(run => ({ text: run.text, underline: !!run.underline })))
+    })
+    expect(runs).toEqual([
+      { text: 'Odkaz', underline: true },
+      { text: ' a text', underline: false },
+      { text: 'Bez linky', underline: false },
+    ])
+  })
 })

@@ -1301,7 +1301,8 @@ const runSizeProfile = (
       bold: explicitNormal ? false : (inherited.bold || tag === 'STRONG' || tag === 'B' || rawWeight === 'bold' || numericWeight >= 600),
       ...(nextWeight && nextWeight !== 400 ? { fontWeight: nextWeight } : {}),
       italic: htmlEl.style?.fontStyle === 'normal' ? false : (inherited.italic || tag === 'EM' || tag === 'I' || htmlEl.style?.fontStyle === 'italic'),
-      underline: inherited.underline || tag === 'U' || decoration.includes('underline'),
+      // A link is underlined like in the editor (prosemirror.scss), unless its own style removes it.
+      underline: inherited.underline || tag === 'U' || (tag === 'A' && !decoration.includes('none')) || decoration.includes('underline'),
       strikethrough: inherited.strikethrough || tag === 'S' || tag === 'STRIKE' || decoration.includes('line-through'),
       color: htmlEl.style?.color || inherited.color,
       fontFamily: ownFamily || inherited.fontFamily,
