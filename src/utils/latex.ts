@@ -66,5 +66,15 @@ export const extractEquationLatex = (source: string) => {
  * space here before handing the string to hfmath.
  */
 export const toHfmathLatex = (latex: string) => {
-  return latex.replace(/\\displaystyle\b/g, '').replace(/\\textstyle\b/g, '').replace(/\\([A-Za-z]+)(?=[0-9.])/g, '\\$1 ').trim();
+  return latex
+    .replace(/\\displaystyle\b/g, '')
+    .replace(/\\textstyle\b/g, '')
+    .replace(/\\qquad\b/g, '\\; \\;')
+    .replace(/\\quad\b/g, '\\;')
+    .replace(/(?<!\\)\\ /g, '\\;')
+    .replace(/\\neq\b|\\ne\b/g, '\\not=')
+    .replace(/\\setminus\b/g, '-')
+    .replace(/\\operatorname\*?\s*\{([^}]+)\}/g, '\\mathrm{$1}')
+    .replace(/\\([A-Za-z]+)(?=[0-9.])/g, '\\$1 ')
+    .trim();
 };

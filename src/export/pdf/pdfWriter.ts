@@ -33,7 +33,7 @@ import type {
   SlideSceneTransform,
 } from '@/export/ir/types'
 import { fmtPdfNum, parseCssColor, type RgbaColor } from './color'
-import { PdfFontManager, type BundledFontKey, type PdfFontManagerOptions } from './pdfFonts'
+import { PdfFontManager, type BundledFontKey, type PdfFontManagerOptions, type ShapedGlyphSegment } from './pdfFonts'
 import { ellipsePdfOps, emitSvgToPdf, roundRectPdfOps, svgPathToPdfOps } from './svgToPdf'
 
 export interface WatermarkImageBytes {
@@ -55,6 +55,45 @@ interface PendingSlideLink {
   page: PDFPage
   rect: [number, number, number, number]
   targetSlideIndex: number
+}
+
+interface PreparedTextRun {
+  run: SlideSceneTextRun
+  effectiveSize: number
+  baseline: number
+  letterSpacing: number
+  segments: ShapedGlyphSegment[]
+  actualWidth: number
+  hasSyntheticBold: boolean
+  syntheticBoldStroke: number
+}
+
+function resolveSegmentMetrics(
+  seg: ShapedGlyphSegment,
+  baseSize: number,
+  baseBaseline: number,
+): { size: number; baseline: number } {
+  if (!seg.syntheticScript) return { size: baseSize, baseline: baseBaseline }
+  const size = Math.max(0.5, baseSize * 0.68)
+  // PageStreamBuilder uses Y-down coordinates (`sx 0 0 -sy 0 heightPt cm`),
+  // so subscripts shift downward (+Y) and superscripts shift upward (-Y).
+  const baseline = seg.syntheticScript === 'sub'
+    ? baseBaseline + baseSize * 0.22
+    : baseBaseline - baseSize * 0.34
+  return { size, baseline }
+}
+
+function areContiguousInlineRuns(a: SlideSceneTextRun, b: SlideSceneTextRun): boolean {
+  if (a.align === 'right' || b.align === 'right') return false
+  if (a.invisible || b.invisible) return false
+  const lineDiff = a.lineTop !== undefined && b.lineTop !== undefined
+    ? Math.abs(b.lineTop - a.lineTop)
+    : Math.abs(b.baseline - a.baseline)
+  const minSize = Math.min(a.fontSize, b.fontSize)
+  if (lineDiff > Math.max(1.5, minSize * 0.12)) return false
+  const aEstEnd = a.x + Math.max(0, a.width)
+  const maxSize = Math.max(a.fontSize, b.fontSize)
+  return Math.abs(b.x - aEstEnd) <= Math.max(2.5, maxSize * 0.15)
 }
 
 function hashImageBytes(bytes: Uint8Array, mime: string): string {
@@ -365,9 +404,8 @@ class PageStreamBuilder {
     this.push('Q')
   }
 
-  async emitTextRun(run: SlideSceneTextRun, layerOpacity: number, transform?: SlideSceneTransform) {
-    if (!run.text) return
-    const color = parseCssColor(run.color) ?? { r: 0.2, g: 0.2, b: 0.2, a: 1 }
+  private async prepareTextRun(run: SlideSceneTextRun): Promise<PreparedTextRun | null> {
+    if (!run.text) return null
     const isSup = !!run.superscript
     const isSub = !!run.subscript
     const effectiveSize = Math.max(0.5, run.fontSize * (isSup || isSub ? 0.72 : 1))
@@ -375,12 +413,70 @@ class PageStreamBuilder {
     const family = run.isCode ? 'JetBrainsMono' : run.fontFamily
 
     const segments = await this.fontManager.resolveTextSegments(run.text, family, run.bold, run.italic)
-    if (!segments.length) return
+    if (!segments.length) return null
 
-    const totalAlpha = layerOpacity * color.a
     const letterSpacing = run.letterSpacing || 0
+    const syntheticBoldStroke = effectiveSize * 0.028
+    let actualWidth = 0
+    let hasSyntheticBold = false
+    for (const seg of segments) {
+      const { size: segSize } = resolveSegmentMetrics(seg, effectiveSize, baseline)
+      actualWidth += seg.entry.font.widthOfTextAtSize(seg.text, segSize)
+      if (letterSpacing && seg.text.length > 0) {
+        actualWidth += seg.text.length * letterSpacing
+      }
+      if (seg.syntheticBold) hasSyntheticBold = true
+    }
+    if (hasSyntheticBold && !run.invisible && run.text.trim().length > 0) {
+      actualWidth += syntheticBoldStroke
+    }
+    return {
+      run,
+      effectiveSize,
+      baseline,
+      letterSpacing,
+      segments,
+      actualWidth,
+      hasSyntheticBold,
+      syntheticBoldStroke,
+    }
+  }
 
-    // Highlight background rectangle behind text.
+  private emitPreparedTextRun(
+    prepared: PreparedTextRun,
+    placedX: number,
+    layerOpacity: number,
+    transform?: SlideSceneTransform,
+  ) {
+    const {
+      run,
+      effectiveSize,
+      baseline,
+      letterSpacing,
+      segments,
+      actualWidth,
+      hasSyntheticBold,
+      syntheticBoldStroke,
+    } = prepared
+    const color = parseCssColor(run.color) ?? { r: 0.2, g: 0.2, b: 0.2, a: 1 }
+    const totalAlpha = layerOpacity * color.a
+
+    // Compute exact left edge (right-aligned list markers subtract exact measured glyph width).
+    let actualStartX = placedX
+    if (run.align === 'right') {
+      let measured = 0
+      for (const seg of segments) {
+        const { size: segSize } = resolveSegmentMetrics(seg, effectiveSize, baseline)
+        measured += seg.entry.font.widthOfTextAtSize(seg.text, segSize)
+        if (letterSpacing && seg.text.length > 1) measured += (seg.text.length - 1) * letterSpacing
+      }
+      if (hasSyntheticBold && !run.invisible && run.text.trim().length > 0) {
+        measured += syntheticBoldStroke
+      }
+      actualStartX = placedX - measured
+    }
+
+    // Highlight background rectangle behind text, aligned to exact TrueType bounds.
     if (run.highlight && !run.invisible) {
       const hl = parseCssColor(run.highlight)
       if (hl) {
@@ -391,22 +487,16 @@ class PageStreamBuilder {
         }
         const hlTop = run.lineTop ?? (baseline - effectiveSize * 0.85)
         const hlH = run.lineHeight ?? (effectiveSize * 1.2)
-        const hlW = Math.max(0, run.width)
+        const hlW = Math.max(0, actualWidth)
         this.push(`${fmtPdfNum(hl.r)} ${fmtPdfNum(hl.g)} ${fmtPdfNum(hl.b)} rg`)
-        this.push(`${fmtPdfNum(run.x)} ${fmtPdfNum(hlTop)} ${fmtPdfNum(hlW)} ${fmtPdfNum(hlH)} re f`)
+        this.push(`${fmtPdfNum(actualStartX)} ${fmtPdfNum(hlTop)} ${fmtPdfNum(hlW)} ${fmtPdfNum(hlH)} re f`)
         this.push('Q')
       }
     }
 
-    // Compute starting X (right-aligned list markers subtract exact measured glyph width).
-    let cursorX = run.x
-    if (run.align === 'right') {
-      let measured = 0
-      for (const seg of segments) {
-        measured += seg.entry.font.widthOfTextAtSize(seg.text, effectiveSize)
-        if (letterSpacing && seg.text.length > 1) measured += (seg.text.length - 1) * letterSpacing
-      }
-      cursorX = run.x - measured
+    let cursorX = actualStartX
+    if (hasSyntheticBold && !run.invisible && run.text.trim().length > 0) {
+      cursorX += syntheticBoldStroke / 2
     }
 
     this.push('q')
@@ -416,47 +506,59 @@ class PageStreamBuilder {
     this.push(`${fmtPdfNum(color.r)} ${fmtPdfNum(color.g)} ${fmtPdfNum(color.b)} rg`)
 
     for (const seg of segments) {
+      const { size: segSize, baseline: segBaseline } = resolveSegmentMetrics(seg, effectiveSize, baseline)
       const fontName = this.getPageFontName(seg.entry.key, seg.entry.font.ref)
       const encoded = seg.entry.font.encodeText(seg.text)
       const skew = seg.syntheticItalic ? 0.2126 : 0
 
       this.push('BT')
-      this.push(`/${fontName} ${fmtPdfNum(effectiveSize)} Tf`)
+      this.push(`/${fontName} ${fmtPdfNum(segSize)} Tf`)
       if (letterSpacing) this.push(`${fmtPdfNum(letterSpacing)} Tc`)
       if (run.invisible) {
         this.push('3 Tr')
       }
       else if (seg.syntheticBold) {
         this.push(`${fmtPdfNum(color.r)} ${fmtPdfNum(color.g)} ${fmtPdfNum(color.b)} RG`)
-        this.push(`${fmtPdfNum(effectiveSize * 0.028)} w`)
+        this.push(`${fmtPdfNum(segSize * 0.028)} w`)
         this.push('2 Tr')
       }
       else {
         this.push('0 Tr')
       }
-      this.push(`1 0 ${fmtPdfNum(skew)} -1 ${fmtPdfNum(cursorX)} ${fmtPdfNum(baseline)} Tm`)
+      this.push(`1 0 ${fmtPdfNum(skew)} -1 ${fmtPdfNum(cursorX)} ${fmtPdfNum(segBaseline)} Tm`)
       this.push(`${encoded.toString()} Tj`)
       if (letterSpacing) this.push('0 Tc')
       if (run.invisible || seg.syntheticBold) this.push('0 Tr')
       this.push('ET')
 
-      const segWidth = seg.entry.font.widthOfTextAtSize(seg.text, effectiveSize)
+      const segWidth = seg.entry.font.widthOfTextAtSize(seg.text, segSize)
         + (letterSpacing && seg.text.length > 0 ? seg.text.length * letterSpacing : 0)
       cursorX += segWidth
     }
 
     if (!run.invisible && (run.underline || run.strikethrough)) {
-      const decoW = run.decorationWidth ?? Math.max(0, cursorX - run.x)
+      let decoW = actualWidth
+      if (letterSpacing > 0) decoW = Math.max(0, decoW - letterSpacing)
+      if (run.decorationWidth !== undefined && run.width > 0 && run.decorationWidth < run.width - 0.5) {
+        const trailing = /\s+$/.exec(run.text)?.[0]
+        if (trailing) {
+          const lastSeg = segments[segments.length - 1]
+          const { size: lastSegSize } = resolveSegmentMetrics(lastSeg, effectiveSize, baseline)
+          const trailingW = lastSeg.entry.font.widthOfTextAtSize(trailing, lastSegSize)
+            + (letterSpacing ? trailing.length * letterSpacing : 0)
+          decoW = Math.max(0, decoW - trailingW)
+        }
+      }
       const lw = Math.max(0.75, effectiveSize * 0.055)
       this.push(`${fmtPdfNum(color.r)} ${fmtPdfNum(color.g)} ${fmtPdfNum(color.b)} RG`)
       this.push(`${fmtPdfNum(lw)} w`)
       if (run.underline) {
         const uy = baseline + Math.max(1, effectiveSize * 0.08)
-        this.push(`${fmtPdfNum(run.x)} ${fmtPdfNum(uy)} m ${fmtPdfNum(run.x + decoW)} ${fmtPdfNum(uy)} l S`)
+        this.push(`${fmtPdfNum(actualStartX)} ${fmtPdfNum(uy)} m ${fmtPdfNum(actualStartX + decoW)} ${fmtPdfNum(uy)} l S`)
       }
       if (run.strikethrough) {
         const sy = baseline - effectiveSize * 0.3
-        this.push(`${fmtPdfNum(run.x)} ${fmtPdfNum(sy)} m ${fmtPdfNum(run.x + decoW)} ${fmtPdfNum(sy)} l S`)
+        this.push(`${fmtPdfNum(actualStartX)} ${fmtPdfNum(sy)} m ${fmtPdfNum(actualStartX + decoW)} ${fmtPdfNum(sy)} l S`)
       }
     }
     this.push('Q')
@@ -470,11 +572,128 @@ class PageStreamBuilder {
         this.inlineLinks.push({
           type: 'web',
           target: href,
-          x: ox + run.x,
+          x: ox + actualStartX,
           y: oy + (run.lineTop ?? (baseline - effectiveSize * 0.85)),
-          width: Math.max(1, run.width || (cursorX - run.x)),
+          width: Math.max(1, actualWidth),
           height: Math.max(1, run.lineHeight ?? (effectiveSize * 1.2)),
         })
+      }
+    }
+  }
+
+  async emitTextRun(run: SlideSceneTextRun, layerOpacity: number, transform?: SlideSceneTransform) {
+    const prepared = await this.prepareTextRun(run)
+    if (!prepared) return
+    this.emitPreparedTextRun(prepared, run.x, layerOpacity, transform)
+  }
+
+  async emitTextRuns(
+    runs: SlideSceneTextRun[],
+    layerOpacity: number,
+    transform?: SlideSceneTransform,
+    containerBox?: { left: number; width: number },
+    preserveAlignment = true,
+  ) {
+    if (!runs.length) return
+    const prepared: PreparedTextRun[] = []
+    for (const run of runs) {
+      const p = await this.prepareTextRun(run)
+      if (p) prepared.push(p)
+    }
+    if (!prepared.length) return
+
+    // Group contiguous inline text runs on the same visual line so adjacent runs
+    // (e.g. regular + bold) advance by exact TrueType glyph widths rather than
+    // heuristic headless estimates.
+    const groups: PreparedTextRun[][] = []
+    for (const item of prepared) {
+      const prevGroup = groups[groups.length - 1]
+      const prev = prevGroup?.[prevGroup.length - 1]
+      if (!prev || !areContiguousInlineRuns(prev.run, item.run)) {
+        groups.push([item])
+      }
+      else {
+        prevGroup.push(item)
+      }
+    }
+
+    const metrics = groups.map(group => {
+      const first = group[0].run
+      const last = group[group.length - 1].run
+      const estStart = first.x
+      const estEnd = last.x + Math.max(0, last.width)
+      let actualWidth = 0
+      for (const item of group) actualWidth += item.actualWidth
+      return {
+        group,
+        isStandalone: first.align === 'right' || !!first.invisible,
+        lineY: first.lineTop ?? first.baseline,
+        estStart,
+        estEnd,
+        estWidth: Math.max(0, estEnd - estStart),
+        actualWidth,
+      }
+    })
+
+    const hasBox = preserveAlignment && !!containerBox && containerBox.width > 0
+    const boxLeft = containerBox?.left ?? 0
+    const boxW = containerBox?.width ?? 0
+    const boxRight = boxLeft + boxW
+
+    for (let i = 0; i < metrics.length; i++) {
+      const g = metrics[i]
+      if (g.isStandalone) {
+        for (const item of g.group) {
+          this.emitPreparedTextRun(item, item.run.x, layerOpacity, transform)
+        }
+        continue
+      }
+
+      let startX = g.estStart
+      if (hasBox) {
+        let sameLineCount = 0
+        for (const other of metrics) {
+          if (!other.isStandalone && Math.abs(other.lineY - g.lineY) <= 2) {
+            sameLineCount++
+          }
+        }
+        if (sameLineCount === 1) {
+          const leftMargin = g.estStart - boxLeft
+          const rightMargin = boxRight - g.estEnd
+          let sharesLeftEdge = false
+          for (let j = 0; j < metrics.length; j++) {
+            if (j === i || metrics[j].isStandalone) continue
+            const otherRightMargin = boxRight - metrics[j].estEnd
+            if (Math.abs(metrics[j].estStart - g.estStart) <= 1.5 && Math.abs(otherRightMargin - rightMargin) > 8) {
+              sharesLeftEdge = true
+              break
+            }
+          }
+          if (!sharesLeftEdge) {
+            const isCentered = leftMargin >= 4
+              && rightMargin >= 4
+              && Math.abs(leftMargin - rightMargin) <= Math.max(6, boxW * 0.03)
+              && (leftMargin > 14 || boxW < 160)
+            const isRightAligned = !isCentered
+              && rightMargin >= -4
+              && rightMargin <= Math.max(28, boxW * 0.08)
+              && leftMargin > rightMargin + Math.max(20, boxW * 0.06)
+
+            if (isCentered) {
+              const adjusted = g.estStart + (g.estWidth - g.actualWidth) / 2
+              startX = Math.max(boxLeft, Math.min(adjusted, Math.max(boxLeft, boxRight - g.actualWidth)))
+            }
+            else if (isRightAligned) {
+              startX = Math.max(boxLeft, g.estEnd - g.actualWidth)
+            }
+          }
+        }
+      }
+
+      let cursorX = startX
+      for (const item of g.group) {
+        this.emitPreparedTextRun(item, cursorX, layerOpacity, transform)
+        cursorX += item.actualWidth
       }
     }
   }
@@ -603,9 +822,15 @@ class PageStreamBuilder {
       this.push(`1 0 0 1 ${fmtPdfNum(layer.verticalOrigin.x)} ${fmtPdfNum(layer.verticalOrigin.y)} cm`)
       this.push('0 1 -1 0 0 0 cm')
     }
-    for (const run of layer.runs) {
-      await this.emitTextRun(run, layerAlpha, layer.vertical ? undefined : layer.transform)
-    }
+    const boxWidth = layer.vertical ? layer.transform?.height : layer.transform?.width
+    const containerBox = boxWidth && boxWidth > 0 ? { left: 0, width: boxWidth } : undefined
+    await this.emitTextRuns(
+      layer.runs,
+      layerAlpha,
+      layer.vertical ? undefined : layer.transform,
+      containerBox,
+      true,
+    )
     this.push('Q')
   }
 
@@ -686,7 +911,8 @@ class PageStreamBuilder {
         let totalW = 0
         if (params.anchor !== 'start') {
           for (const seg of segments) {
-            totalW += seg.entry.font.widthOfTextAtSize(seg.text, params.fontSize)
+            const { size: segSize } = resolveSegmentMetrics(seg, params.fontSize, params.baseline)
+            totalW += seg.entry.font.widthOfTextAtSize(seg.text, segSize)
           }
         }
         let cursorX = params.x
@@ -698,20 +924,21 @@ class PageStreamBuilder {
         if (a < 0.999) this.push(`/${this.registerAlphaState(a, a)} gs`)
         this.push(`${fmtPdfNum(params.color.r)} ${fmtPdfNum(params.color.g)} ${fmtPdfNum(params.color.b)} rg`)
         for (const seg of segments) {
+          const { size: segSize, baseline: segBaseline } = resolveSegmentMetrics(seg, params.fontSize, params.baseline)
           const fontName = this.getPageFontName(seg.entry.key, seg.entry.font.ref)
           const encoded = seg.entry.font.encodeText(seg.text)
           const skew = seg.syntheticItalic ? 0.2126 : 0
           this.push('BT')
-          this.push(`/${fontName} ${fmtPdfNum(params.fontSize)} Tf`)
+          this.push(`/${fontName} ${fmtPdfNum(segSize)} Tf`)
           if (seg.syntheticBold) {
             this.push(`${fmtPdfNum(params.color.r)} ${fmtPdfNum(params.color.g)} ${fmtPdfNum(params.color.b)} RG`)
-            this.push(`${fmtPdfNum(params.fontSize * 0.028)} w 2 Tr`)
+            this.push(`${fmtPdfNum(segSize * 0.028)} w 2 Tr`)
           }
-          this.push(`1 0 ${fmtPdfNum(skew)} -1 ${fmtPdfNum(cursorX)} ${fmtPdfNum(params.baseline)} Tm`)
+          this.push(`1 0 ${fmtPdfNum(skew)} -1 ${fmtPdfNum(cursorX)} ${fmtPdfNum(segBaseline)} Tm`)
           this.push(`${encoded.toString()} Tj`)
           if (seg.syntheticBold) this.push('0 Tr')
           this.push('ET')
-          cursorX += seg.entry.font.widthOfTextAtSize(seg.text, params.fontSize)
+          cursorX += seg.entry.font.widthOfTextAtSize(seg.text, segSize)
         }
         this.push('Q')
       },
@@ -775,14 +1002,22 @@ class PageStreamBuilder {
       if (ops.length) {
         this.push('q')
         this.push(`1 0 0 1 ${fmtPdfNum(ox)} ${fmtPdfNum(oy)} cm`)
-        this.push(`${fmtPdfNum(col.r)} ${fmtPdfNum(col.g)} ${fmtPdfNum(col.b)} rg`)
-        this.push(`${fmtPdfNum(col.r)} ${fmtPdfNum(col.g)} ${fmtPdfNum(col.b)} RG`)
-        for (const op of ops) this.push(op)
-        if (layer.strokeWidth && layer.strokeWidth > 0) {
-          this.push(`${fmtPdfNum(layer.strokeWidth * scale)} w 1 J 1 j B*`)
+        // hfmath emits stroke-only Hershey vector polylines (`fill="none"`, M/L only).
+        // Filling them (`B*`/`f*`) turns open symbols like `\in` into solid blobs and
+        // hollows out double-stroked glyphs (`0`, `o`, `c`). Stroke-only (`S`) matches
+        // `FormulaContent.tsx` and hfmath's own SVG output; only fill closed curves.
+        const isClosedOutlineGlyph = !(layer.strokeWidth && layer.strokeWidth > 0) && /[ZzCcQqAa]/.test(layer.path)
+        if (isClosedOutlineGlyph) {
+          this.push(`${fmtPdfNum(col.r)} ${fmtPdfNum(col.g)} ${fmtPdfNum(col.b)} rg`)
+          for (const op of ops) this.push(op)
+          this.push('f*')
         }
         else {
-          this.push('f*')
+          const sw = Math.max(0.45, (layer.strokeWidth && layer.strokeWidth > 0 ? layer.strokeWidth : 1.6) * scale)
+          this.push(`${fmtPdfNum(col.r)} ${fmtPdfNum(col.g)} ${fmtPdfNum(col.b)} RG`)
+          this.push(`${fmtPdfNum(sw)} w 1 J 1 j`)
+          for (const op of ops) this.push(op)
+          this.push('S')
         }
         this.push('Q')
         drewVisual = true
@@ -845,9 +1080,13 @@ class PageStreamBuilder {
       if (cell.runs.length || cell.mathItems.length) {
         this.push('q')
         this.push(`${fmtPdfNum(cell.x)} ${fmtPdfNum(cell.y)} ${fmtPdfNum(cell.width)} ${fmtPdfNum(cell.height)} re W n`)
-        for (const run of cell.runs) {
-          await this.emitTextRun(run, layerAlpha, layer.transform)
-        }
+        await this.emitTextRuns(
+          cell.runs,
+          layerAlpha,
+          layer.transform,
+          cell.width > 0 ? { left: cell.x, width: cell.width } : undefined,
+          true,
+        )
         for (const m of cell.mathItems) {
           await this.emitMathLayer(m)
         }
@@ -879,9 +1118,13 @@ class PageStreamBuilder {
     this.push('q')
     for (const op of boxOps) this.push(op)
     this.push('W n')
-    for (const run of layer.runs) {
-      await this.emitTextRun(run, layerAlpha)
-    }
+    await this.emitTextRuns(
+      layer.runs,
+      layerAlpha,
+      undefined,
+      layer.width > 0 ? { left: 0, width: layer.width } : undefined,
+      false,
+    )
     this.push('Q')
 
     this.push('Q')

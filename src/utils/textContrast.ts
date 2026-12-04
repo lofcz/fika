@@ -430,6 +430,42 @@ export const resolveTableCellFill = (el: PPTTableElement, row: number, col: numb
   if (own) color = flattenPaint(own, color);
   return color;
 };
+
+/**
+ * Effective readable text color for a table cell.
+ * Matches CSS `@mixin ppt-table-theme` (light ink on dark themed header/footer
+ * cells when unstyled) and repairs unreadable text against opaque cell fills.
+ */
+export const resolveTableCellTextColor = (
+  el: PPTTableElement,
+  row: number,
+  col: number,
+  fallbackColor: string,
+  cellFill?: string | null,
+): string => {
+  const cell = el.data[row]?.[col];
+  const fill = cellFill !== undefined ? cellFill : resolveTableCellFill(el, row, col);
+  const authored = cell?.style?.color;
+  if (!authored) {
+    const t = el.theme;
+    const lastRow = el.data.length - 1;
+    const lastCol = (el.data[row]?.length ?? 1) - 1;
+    const isThemedAccent = Boolean(
+      t && !cell?.style?.backcolor && (
+        (t.rowHeader && row === 0)
+        || (t.rowFooter && row === lastRow)
+        || (t.colHeader && col === 0)
+        || (t.colFooter && col === lastCol)
+      ),
+    );
+    if (isThemedAccent) {
+      return fill ? preferredInk(fill) : '#fafafa';
+    }
+    const base = fallbackColor || '#333333';
+    return fill ? (fixColorForBackgrounds(base, [fill]) || base) : base;
+  }
+  return fill ? (fixColorForBackgrounds(authored, [fill]) || authored) : authored;
+};
 const tableCellAtPoint = (el: PPTTableElement, x: number, y: number): {
   row: number;
   col: number;
@@ -723,6 +759,7 @@ export const resolveTextPaintSurfaces = (
         }
         return query.colors;
       }
+      if (query.unknown) return [];
     }
     if (own?.kind === 'color' && own.alpha !== undefined) {
       return resolveSlideSurfaceColors(options.background, options.fallbackSurface)
@@ -795,8 +832,11 @@ export const resolveLiveTextPaint = (
         const base = preferred || options.themeFontColor || '#333';
         // The element fallback is not an explicit rich-text color choice. Imported
         // decks often retain a tinted theme fallback after their background changes.
-        // Never use that unreadable fallback to repaint already legible body runs.
-        const ink = fixColorForBackgrounds(base, surfaces) || resolveDefaultFontColor(base, surfaces);
+        // Default inks snap via preferredInk; non-default tinted fallbacks only
+        // snap when unreadable against the resolved surface.
+        const ink = isDefaultInk(base)
+          ? resolveDefaultFontColor(base, surfaces)
+          : (fixColorForBackgrounds(base, surfaces) || base);
         return {
           ink,
           html: rewriteDefaultInksInHtml(html, ink),

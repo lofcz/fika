@@ -12,6 +12,7 @@ import type {
 } from '@/types/slides'
 import { getBroken2LineDirection } from '@/utils/element'
 import { clampOutlineRadius, resolveOutlineRadiusPx } from '@/utils/elementOutline'
+import { normalizeImageClipRange } from '@/utils/imageClip'
 
 /** Line elements store stroke thickness in `width` (not a bounding-box width). */
 export const lineStrokeWidth = (element: Pick<PPTLineElement, 'width'>): number => element.width
@@ -71,7 +72,7 @@ export const imageCropRect = (
   imgH: number,
 ): { x: number; y: number; width: number; height: number } | undefined => {
   if (!clip) return undefined
-  const [start, end] = clip.range
+  const [start, end] = normalizeImageClipRange(clip.range)
   const width = ((end[0] - start[0]) / 100) * imgW
   const height = ((end[1] - start[1]) / 100) * imgH
   if (width <= 0 || height <= 0) return undefined

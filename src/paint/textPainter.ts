@@ -31,6 +31,65 @@ import {
   type TextFitRun,
 } from '@/utils/textFit'
 
+export const DEFAULT_TEXT_INSET: readonly [number, number, number, number] = [10, 10, 10, 10]
+
+export type TextInsetInput =
+  | readonly [number, number, number, number]
+  | { top?: number; right?: number; bottom?: number; left?: number }
+  | number
+  | null
+  | undefined
+
+/**
+ * Normalize a text inset value into a 4-tuple `[top, right, bottom, left]`.
+ *
+ * Accepts a 4-tuple (or 1/2-element shorthand array), an object `{ top?, right?, bottom?, left? }`,
+ * or a scalar number `n -> [n, n, n, n]`. Non-finite slots fall back to the provided default.
+ */
+export function normalizeTextInset(
+  inset: unknown,
+  fallback: readonly [number, number, number, number] = DEFAULT_TEXT_INSET,
+): [number, number, number, number] {
+  const fTop = Number.isFinite(fallback[0]) ? Math.max(0, fallback[0]) : 10
+  const fRight = Number.isFinite(fallback[1]) ? Math.max(0, fallback[1]) : 10
+  const fBottom = Number.isFinite(fallback[2]) ? Math.max(0, fallback[2]) : 10
+  const fLeft = Number.isFinite(fallback[3]) ? Math.max(0, fallback[3]) : 10
+
+  if (typeof inset === 'number') {
+    if (Number.isFinite(inset)) {
+      const v = Math.max(0, inset)
+      return [v, v, v, v]
+    }
+    return [fTop, fRight, fBottom, fLeft]
+  }
+
+  if (Array.isArray(inset)) {
+    const slot = (i: number, fb: number) => (
+      typeof inset[i] === 'number' && Number.isFinite(inset[i]) ? Math.max(0, inset[i]) : fb
+    )
+    if (inset.length === 1) {
+      const v = slot(0, fTop)
+      return [v, v, v, v]
+    }
+    if (inset.length === 2) {
+      const v = slot(0, fTop)
+      const h = slot(1, fRight)
+      return [v, h, v, h]
+    }
+    return [slot(0, fTop), slot(1, fRight), slot(2, fBottom), slot(3, fLeft)]
+  }
+
+  if (inset && typeof inset === 'object') {
+    const obj = inset as Record<string, unknown>
+    const pick = (key: string, fb: number) => (
+      typeof obj[key] === 'number' && Number.isFinite(obj[key] as number) ? Math.max(0, obj[key] as number) : fb
+    )
+    return [pick('top', fTop), pick('right', fRight), pick('bottom', fBottom), pick('left', fLeft)]
+  }
+
+  return [fTop, fRight, fBottom, fLeft]
+}
+
 export type CanvasTextPaintOptions = {
   html: string
   x: number
@@ -45,7 +104,7 @@ export type CanvasTextPaintOptions = {
   lineHeight?: number
   letterSpacing?: number
   paragraphSpace?: number
-  inset?: [number, number, number, number]
+  inset?: TextInsetInput
   vAlign?: TextAlignVertical
   align?: TextAlign
   fit?: boolean
@@ -462,18 +521,117 @@ const parseInlineCss = (raw?: string): Record<string, string> => {
   return out
 }
 
-const estimateTextWidth = (text: string, fontSize: number, bold: boolean, isMono: boolean, letterSpacing: number): number => {
+const ZERO_WIDTH_CHARS = new Set(['\u200B', '\u200C', '\u200D', '\uFEFF', '\u00AD'])
+const UPPERCASE_LETTER_RE = /\p{Lu}/u
+const WIDE_FONT_FAMILY_RE = /\b(?:montserrat|merriweather)\b/i
+const COMPACT_FONT_FAMILY_RE = /\b(?:calibri|carlito)\b/i
+const SEMI_COMPACT_FONT_FAMILY_RE = /\b(?:source\s*sans(?:\s*pro|\s*3)?|sourcesanspro|aptos)\b/i
+const MID_FONT_FAMILY_RE = /\b(?:lato|open\s*sans|opensans|roboto|caladea|cambria)\b/i
+const ULTRA_NARROW_CHARS = 'ilIj|!.,:;\'"`'
+const NARROW_CHARS = 'frt()[]'
+
+const fontFamilyWidthScale = (fontFamily?: string): number => {
+  if (!fontFamily) return 1
+  if (WIDE_FONT_FAMILY_RE.test(fontFamily)) return 1.12
+  if (COMPACT_FONT_FAMILY_RE.test(fontFamily)) return 0.89
+  if (SEMI_COMPACT_FONT_FAMILY_RE.test(fontFamily)) return 0.92
+  if (MID_FONT_FAMILY_RE.test(fontFamily)) return 0.97
+  return 1
+}
+
+const estimateTextWidth = (
+  text: string,
+  fontSize: number,
+  bold: boolean,
+  isMono: boolean,
+  letterSpacing: number,
+  fontFamily?: string,
+): number => {
   if (!text) return 0
   let total = 0
-  const baseFactor = isMono ? 0.6 : (bold ? 0.56 : 0.52)
+  let visibleCount = 0
+  const baseFactor = isMono ? 0.6 : (bold ? 0.58 : 0.55)
+  const upperFactor = isMono ? 0.6 : (bold ? 0.72 : 0.67)
+  const faceScale = isMono ? 1 : fontFamilyWidthScale(fontFamily)
   for (const ch of text) {
-    if (ch === ' ' || ch === '\t') total += fontSize * (isMono ? 0.6 : 0.28)
-    else if ('ilI1|!.,:;\'"`'.includes(ch)) total += fontSize * (isMono ? 0.6 : 0.28)
-    else if ('mwMW@%'.includes(ch)) total += fontSize * (isMono ? 0.6 : 0.82)
+    if (ZERO_WIDTH_CHARS.has(ch)) continue
+    visibleCount++
+    if (ch === ' ' || ch === '\t' || ch === '\u00A0') total += fontSize * (isMono ? 0.6 : 0.27)
+    else if (ULTRA_NARROW_CHARS.includes(ch)) total += fontSize * (isMono ? 0.6 : 0.27)
+    else if (NARROW_CHARS.includes(ch)) total += fontSize * (isMono ? 0.6 : 0.35)
+    else if ('mwMW@%→←↔⇒⇐⇔'.includes(ch)) total += fontSize * (isMono ? 0.6 : (bold ? 0.88 : 0.82))
+    else if (UPPERCASE_LETTER_RE.test(ch)) total += fontSize * upperFactor
     else total += fontSize * baseFactor
   }
-  if (letterSpacing && text.length > 1) total += (text.length - 1) * letterSpacing
+  total *= faceScale
+  if (letterSpacing && visibleCount > 1) total += (visibleCount - 1) * letterSpacing
   return total
+}
+
+const splitOverlongToken = (
+  tok: string,
+  maxW: number,
+  measure: (s: string) => number,
+): string[] => {
+  // Prefer breaking after URL/identifier punctuation before falling back to char-level break-word.
+  const punctParts = tok.match(/[^/?&=\-_.]*[/?&=\-_.]+|[^/?&=\-_.]+/g) || [tok]
+  const pieces: string[] = []
+  for (const piece of punctParts) {
+    if (!piece) continue
+    if (measure(piece) <= maxW) {
+      pieces.push(piece)
+    }
+    else {
+      const chars = Array.from(piece)
+      let chunk = ''
+      for (const ch of chars) {
+        const candidate = chunk + ch
+        if (chunk && measure(candidate) > maxW) {
+          pieces.push(chunk)
+          chunk = ch
+        }
+        else {
+          chunk = candidate
+        }
+      }
+      if (chunk) pieces.push(chunk)
+    }
+  }
+  return pieces
+}
+
+const HEADLESS_BLOCK_TAGS = new Set([
+  'p',
+  'div',
+  'li',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'blockquote',
+])
+
+const hasDescendantBlock = (node: Parse5Node): boolean => {
+  for (const child of node.childNodes || []) {
+    const tag = child.tagName?.toLowerCase()
+    if (!tag) continue
+    if (HEADLESS_BLOCK_TAGS.has(tag)) return true
+    if (hasDescendantBlock(child)) return true
+  }
+  return false
+}
+
+const isMeaningfulInlineNode = (node: Parse5Node): boolean => {
+  if (node.nodeName === '#text') return /\S/.test(node.value || '')
+  const tag = node.tagName?.toLowerCase()
+  if (!tag) return false
+  if (tag === 'br') return !(p5Attr(node, 'class') || '').includes('ProseMirror-trailingBreak')
+  if ((p5Attr(node, 'class') || '').includes(MATH_CLASS) || p5Attr(node, 'data-latex') != null) return true
+  return (node.childNodes || []).some(isMeaningfulInlineNode)
 }
 
 type HeadlessRun = TextFitRun & ExtraInlineAttrs
@@ -507,15 +665,25 @@ const extractHeadlessBlocks = (
   const frag = parseFragment(html) as unknown as Parse5Node
   const blocks: HeadlessBlock[] = []
 
+  const flushInlineBuffer = (buf: Parse5Node[], parent: Parse5Node, out: Parse5Node[]) => {
+    if (buf.some(isMeaningfulInlineNode)) {
+      out.push({ nodeName: 'p', tagName: 'p', attrs: [], childNodes: [...buf], parentNode: parent })
+    }
+    buf.length = 0
+  }
+
   const collectBlockNodes = (node: Parse5Node, out: Parse5Node[]) => {
+    const inlineBuf: Parse5Node[] = []
     for (const child of node.childNodes || []) {
+      if (child.nodeName === '#text') {
+        inlineBuf.push(child)
+        continue
+      }
       const tag = child.tagName?.toLowerCase()
       if (!tag) continue
       if (tag === 'li' || tag === 'p' || tag === 'blockquote' || tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6' || tag === 'div') {
-        const hasNestedBlocks = (child.childNodes || []).some(c => {
-          const ct = c.tagName?.toLowerCase()
-          return ct === 'p' || ct === 'li' || ct === 'ul' || ct === 'ol' || ct === 'div' || ct === 'blockquote'
-        })
+        flushInlineBuffer(inlineBuf, node, out)
+        const hasNestedBlocks = hasDescendantBlock(child)
         if (tag === 'li') {
           out.push(child)
           // Also collect any nested ul/ol inside this li
@@ -532,37 +700,77 @@ const extractHeadlessBlocks = (
         }
       }
       else if (tag === 'ul' || tag === 'ol') {
+        flushInlineBuffer(inlineBuf, node, out)
         collectBlockNodes(child, out)
       }
+      else if (hasDescendantBlock(child)) {
+        // Malformed HTML: inline tag (e.g. <strong>, <span>, <em>, <a>, <font>) wrapping block element(s).
+        flushInlineBuffer(inlineBuf, node, out)
+        collectBlockNodes(child, out)
+      }
+      else {
+        inlineBuf.push(child)
+      }
     }
+    flushInlineBuffer(inlineBuf, node, out)
   }
 
   const blockNodes: Parse5Node[] = []
   collectBlockNodes(frag, blockNodes)
 
+  type HeadlessRunStyle = {
+    size: number
+    bold: boolean
+    fontWeight?: number
+    italic: boolean
+    underline: boolean
+    strikethrough: boolean
+    color: string
+    fontFamily: string
+    highlight?: string
+    link?: string
+    isCode?: boolean
+    superscript?: boolean
+    subscript?: boolean
+  }
+
+  const applyInlineStyle = (child: Parse5Node, inherited: HeadlessRunStyle): HeadlessRunStyle => {
+    const tag = child.tagName?.toLowerCase() || ''
+    const css = parseInlineCss(p5Attr(child, 'style'))
+    const ownSize = cssLengthToPx(css['font-size'], DEFAULT_TEXT_FONT_SIZE) || 0
+    const rawWeight = css['font-weight']
+    const numWeight = rawWeight ? Number(rawWeight) : NaN
+    const explicitNormal = rawWeight === 'normal' || numWeight === 400
+    const nextWeight = Number.isFinite(numWeight) && numWeight > 0 ? numWeight : rawWeight === 'normal' ? 400 : inherited.fontWeight
+    const decoration = css['text-decoration'] || ''
+    const ownFamily = css['font-family'] && !['inherit', 'initial', 'unset'].includes(css['font-family']) ? css['font-family'] : undefined
+    const bg = css['background-color'] || css['background']
+    return {
+      size: ownSize > 0 ? ownSize : inherited.size,
+      bold: explicitNormal ? false : (inherited.bold || tag === 'strong' || tag === 'b' || rawWeight === 'bold' || numWeight >= 600),
+      fontWeight: nextWeight,
+      italic: css['font-style'] === 'normal' ? false : (inherited.italic || tag === 'em' || tag === 'i' || css['font-style'] === 'italic'),
+      underline: inherited.underline || tag === 'u' || (tag === 'a' && !decoration.includes('none')) || decoration.includes('underline'),
+      strikethrough: inherited.strikethrough || tag === 's' || tag === 'strike' || decoration.includes('line-through'),
+      color: css['color'] || inherited.color,
+      fontFamily: ownFamily || (tag === 'code' ? 'JetBrainsMono' : inherited.fontFamily),
+      highlight: (bg && bg !== 'transparent' && bg !== 'inherit' ? bg : undefined) ?? inherited.highlight,
+      link: (tag === 'a' ? p5Attr(child, 'href') : undefined) ?? inherited.link,
+      isCode: inherited.isCode || tag === 'code',
+      superscript: inherited.superscript || tag === 'sup',
+      subscript: inherited.subscript || tag === 'sub',
+    }
+  }
+
   const walkRuns = (
     node: Parse5Node,
     isLi: boolean,
-    inherited: {
-      size: number
-      bold: boolean
-      fontWeight?: number
-      italic: boolean
-      underline: boolean
-      strikethrough: boolean
-      color: string
-      fontFamily: string
-      highlight?: string
-      link?: string
-      isCode?: boolean
-      superscript?: boolean
-      subscript?: boolean
-    },
+    inherited: HeadlessRunStyle,
     out: HeadlessRun[],
   ) => {
     for (const child of node.childNodes || []) {
       if (child.nodeName === '#text') {
-        const raw = child.value || ''
+        const raw = (child.value || '').normalize('NFC')
         const text = raw.replace(/\s+/g, ' ')
         if (text) out.push({ text, ...inherited })
         continue
@@ -575,30 +783,7 @@ const extractHeadlessBlocks = (
         if (!cls.includes('ProseMirror-trailingBreak')) out.push({ text: '\n', ...inherited })
         continue
       }
-      const css = parseInlineCss(p5Attr(child, 'style'))
-      const ownSize = cssLengthToPx(css['font-size'], DEFAULT_TEXT_FONT_SIZE) || 0
-      const rawWeight = css['font-weight']
-      const numWeight = rawWeight ? Number(rawWeight) : NaN
-      const explicitNormal = rawWeight === 'normal' || numWeight === 400
-      const nextWeight = Number.isFinite(numWeight) && numWeight > 0 ? numWeight : rawWeight === 'normal' ? 400 : inherited.fontWeight
-      const decoration = css['text-decoration'] || ''
-      const ownFamily = css['font-family'] && !['inherit', 'initial', 'unset'].includes(css['font-family']) ? css['font-family'] : undefined
-      const bg = css['background-color'] || css['background']
-      const next = {
-        size: ownSize > 0 ? ownSize : inherited.size,
-        bold: explicitNormal ? false : (inherited.bold || tag === 'strong' || tag === 'b' || rawWeight === 'bold' || numWeight >= 600),
-        fontWeight: nextWeight,
-        italic: css['font-style'] === 'normal' ? false : (inherited.italic || tag === 'em' || tag === 'i' || css['font-style'] === 'italic'),
-        underline: inherited.underline || tag === 'u' || (tag === 'a' && !decoration.includes('none')) || decoration.includes('underline'),
-        strikethrough: inherited.strikethrough || tag === 's' || tag === 'strike' || decoration.includes('line-through'),
-        color: css['color'] || inherited.color,
-        fontFamily: ownFamily || (tag === 'code' ? 'JetBrainsMono' : inherited.fontFamily),
-        highlight: (bg && bg !== 'transparent' && bg !== 'inherit' ? bg : undefined) ?? inherited.highlight,
-        link: (tag === 'a' ? p5Attr(child, 'href') : undefined) ?? inherited.link,
-        isCode: inherited.isCode || tag === 'code',
-        superscript: inherited.superscript || tag === 'sup',
-        subscript: inherited.subscript || tag === 'sub',
-      }
+      const next = applyInlineStyle(child, inherited)
       const cls = p5Attr(child, 'class') || ''
       const dataLatex = p5Attr(child, 'data-latex')
       if ((cls.includes(MATH_CLASS) || dataLatex != null) && dataLatex?.trim()) {
@@ -632,17 +817,38 @@ const extractHeadlessBlocks = (
     const align = (alignRaw === 'left' || alignRaw === 'center' || alignRaw === 'right' || alignRaw === 'justify')
       ? alignRaw
       : (isList ? 'left' : defaultAlign)
-    const ownSize = cssLengthToPx(css['font-size'] || innerCss['font-size'], DEFAULT_TEXT_FONT_SIZE) || defaultSize
-    const ownFamily = css['font-family'] || innerCss['font-family'] || defaultFontFamily
-    const ownColor = css['color'] || innerCss['color'] || defaultColor
-    const runs: HeadlessRun[] = []
-    walkRuns(el, isList, {
-      size: ownSize,
+
+    // Inherit inline styles from any malformed ancestor inline wrappers (e.g. <strong><p>...</p></strong>).
+    const inlineAncestors: Parse5Node[] = []
+    let cursor = el.parentNode
+    while (cursor && cursor.tagName) {
+      const ct = cursor.tagName.toLowerCase()
+      if (HEADLESS_BLOCK_TAGS.has(ct)) break
+      inlineAncestors.push(cursor)
+      cursor = cursor.parentNode
+    }
+    let inheritedBase: HeadlessRunStyle = {
+      size: defaultSize,
       bold: defaultWeight != null && defaultWeight >= 600,
       fontWeight: defaultWeight,
-      italic: !!defaultItalic || tag === 'blockquote',
+      italic: !!defaultItalic,
       underline: false,
       strikethrough: false,
+      color: defaultColor,
+      fontFamily: defaultFontFamily,
+    }
+    for (let i = inlineAncestors.length - 1; i >= 0; i--) {
+      inheritedBase = applyInlineStyle(inlineAncestors[i], inheritedBase)
+    }
+
+    const ownSize = cssLengthToPx(css['font-size'] || innerCss['font-size'], DEFAULT_TEXT_FONT_SIZE) || inheritedBase.size
+    const ownFamily = css['font-family'] || innerCss['font-family'] || inheritedBase.fontFamily
+    const ownColor = css['color'] || innerCss['color'] || inheritedBase.color
+    const runs: HeadlessRun[] = []
+    walkRuns(el, isList, {
+      ...inheritedBase,
+      size: ownSize,
+      italic: inheritedBase.italic || tag === 'blockquote',
       color: ownColor,
       fontFamily: ownFamily,
     }, runs)
@@ -683,7 +889,7 @@ const extractHeadlessBlocks = (
   }
 
   if (!blocks.length) {
-    const plain = html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    const plain = html.replace(/<[^>]+>/g, '').normalize('NFC').replace(/\s+/g, ' ').trim()
     if (plain) {
       blocks.push({
         runs: [{
@@ -707,8 +913,11 @@ const extractHeadlessBlocks = (
 
 const layoutRichTextHeadless = (options: RichTextLayoutOptions): RichTextLayoutResult => {
   const html = normalizeFittedFontSizes(options.html)
-  const inset = options.inset || [10, 10, 10, 10]
+  const inset = normalizeTextInset(options.inset)
   if (options.vertical) {
+    if (!(options.height > 0)) {
+      return { fitScale: 1, totalHeight: 0, vertical: true, lines: [] }
+    }
     const inner = layoutRichTextHeadless({
       ...options,
       x: inset[0],
@@ -724,8 +933,11 @@ const layoutRichTextHeadless = (options: RichTextLayoutOptions): RichTextLayoutR
       verticalOrigin: { x: options.x + options.width, y: options.y },
     }
   }
+  const hasPositiveHeight = Number.isFinite(options.height) && options.height > 0
   const innerWidth = Math.max(1, options.width - inset[1] - inset[3])
-  const innerHeight = Math.max(1, options.height - inset[0] - inset[2])
+  const innerHeight = hasPositiveHeight ? Math.max(1, options.height - inset[0] - inset[2]) : 0
+  const fit = !!options.fit && hasPositiveHeight
+  const vAlign = hasPositiveHeight ? options.vAlign : 'top'
   const defaultSize = options.defaultSize ?? DEFAULT_TEXT_FONT_SIZE
   const lineHeightMul = options.lineHeight ?? 1.5
   const letterSpacing = options.letterSpacing || 0
@@ -777,38 +989,61 @@ const layoutRichTextHeadless = (options: RichTextLayoutOptions): RichTextLayoutR
           curW += w
           continue
         }
-        const isMono = /mono|consolas|courier/i.test(run.fontFamily || block.fontFamily) || !!run.isCode
+        const runFamily = run.fontFamily || block.fontFamily
+        const isMono = /mono|consolas|courier/i.test(runFamily) || !!run.isCode
         const size = run.size * scale
+        const measure = (s: string) => estimateTextWidth(s, size, !!run.bold, isMono, letterSpacing, runFamily)
+        const appendPiece = (piece: string, w: number) => {
+          const last = curSegs[curSegs.length - 1]
+          if (last && !last.isMath && last.run === run) {
+            last.text += piece
+            last.width += w
+          }
+          else {
+            curSegs.push({ run, text: piece, width: w })
+          }
+          curW += w
+        }
         const hardLines = run.text.split('\n')
         for (let hi = 0; hi < hardLines.length; hi++) {
           if (hi > 0) flushLine()
           const part = hardLines[hi]
           if (!part) continue
-          const tokens = part.match(/\S+\s*|\s+/g) || [part]
-          for (const tok of tokens) {
-            if (curW === 0 && !tok.trim()) continue
-            const w = estimateTextWidth(tok, size, !!run.bold, isMono, letterSpacing)
-            if (curW > 0 && curW + w > maxW && tok.trim()) {
-              flushLine()
+          // Split on zero-width break opportunities (\u200B) first so long URLs/identifiers wrap cleanly.
+          const zwParts = part.split('\u200B')
+          for (const zwPart of zwParts) {
+            if (!zwPart) continue
+            const tokens = zwPart.match(/\S+\s*|\s+/g) || [zwPart]
+            for (const tok of tokens) {
+              if (curW === 0 && !tok.trim()) continue
+              const w = measure(tok)
+              if (w > maxW && tok.trim()) {
+                const pieces = splitOverlongToken(tok, maxW, measure)
+                for (const piece of pieces) {
+                  if (curW === 0 && !piece.trim()) continue
+                  const pw = measure(piece)
+                  if (curW > 0 && curW + pw > maxW && piece.trim()) {
+                    flushLine()
+                  }
+                  appendPiece(piece, pw)
+                }
+                continue
+              }
+              if (curW > 0 && curW + w > maxW && tok.trim()) {
+                flushLine()
+              }
+              appendPiece(tok, w)
             }
-            const last = curSegs[curSegs.length - 1]
-            if (last && !last.isMath && last.run === run) {
-              last.text += tok
-              last.width += w
-            }
-            else {
-              curSegs.push({ run, text: tok, width: w })
-            }
-            curW += w
           }
         }
       }
       if (curSegs.length || firstOfBlock) flushLine()
     }
+    const scaledParagraphSpace = paragraphSpace * scale
     let totalHeight = 0
     for (let i = 0; i < builtLines.length; i++) {
       if (i > 0 && builtLines[i].firstOfBlock && !builtLines[i].block.firstInList) {
-        totalHeight += paragraphSpace
+        totalHeight += scaledParagraphSpace
       }
       totalHeight += builtLines[i].height
     }
@@ -817,9 +1052,11 @@ const layoutRichTextHeadless = (options: RichTextLayoutOptions): RichTextLayoutR
 
   let fitScale = 1
   let measured = layoutAtScale(1)
-  if (options.fit && measured.totalHeight > innerHeight && innerHeight > 2) {
+  if (fit && measured.totalHeight > innerHeight && innerHeight > 0) {
     const minSizes = blocks.flatMap(b => b.runs.filter(r => r.text.trim()).map(r => r.size)).filter(s => s > 0)
-    const minScale = Math.max(0.1, options.minFontSize && minSizes.length ? options.minFontSize / Math.min(...minSizes) : 0.1)
+    const minScale = innerHeight <= 2
+      ? Math.max(0.02, Math.min(0.1, innerHeight / Math.max(1, measured.totalHeight)))
+      : Math.max(0.1, options.minFontSize && minSizes.length ? options.minFontSize / Math.min(...minSizes) : 0.1)
     let lo = minScale
     let hi = 1
     let best = minScale
@@ -835,17 +1072,18 @@ const layoutRichTextHeadless = (options: RichTextLayoutOptions): RichTextLayoutR
     measured = layoutAtScale(fitScale)
   }
 
-  const vOffset = options.vAlign === 'middle'
+  const vOffset = vAlign === 'middle'
     ? Math.max(0, (innerHeight - measured.totalHeight) / 2)
-    : options.vAlign === 'bottom'
+    : vAlign === 'bottom'
       ? Math.max(0, innerHeight - measured.totalHeight)
       : 0
 
+  const scaledParagraphSpace = paragraphSpace * fitScale
   let y = options.y + inset[0] + vOffset
   const lines: RichTextLayoutLine[] = []
   for (let i = 0; i < measured.builtLines.length; i++) {
     const bl = measured.builtLines[i]
-    if (i > 0 && bl.firstOfBlock && !bl.block.firstInList) y += paragraphSpace
+    if (i > 0 && bl.firstOfBlock && !bl.block.firstInList) y += scaledParagraphSpace
     const indent = bl.block.listItem
       ? ((bl.block.listFontSize ?? bl.block.paragraphSize) * fitScale * (1 + LIST_MARKER_GAP_EM))
       : bl.block.paragraphIndent * fitScale
@@ -939,7 +1177,7 @@ const layoutRichTextHeadless = (options: RichTextLayoutOptions): RichTextLayoutR
  * native vector PDF export so both have 1:1 line wrapping and baseline parity.
  */
 export const layoutRichText = (options: RichTextLayoutOptions): RichTextLayoutResult => {
-  if (!options.html || options.width <= 0 || options.height <= 0) {
+  if (!options.html || !(options.width > 0) || (options.vertical && !(options.height > 0))) {
     return { fitScale: 1, totalHeight: 0, vertical: false, lines: [] }
   }
   if (typeof DOMParser === 'undefined' || typeof document === 'undefined') {
@@ -947,7 +1185,7 @@ export const layoutRichText = (options: RichTextLayoutOptions): RichTextLayoutRe
   }
 
   const html = normalizeFittedFontSizes(serializeRichTextHtml(options.html))
-  const inset = options.inset || [10, 10, 10, 10]
+  const inset = normalizeTextInset(options.inset)
   if (options.vertical) {
     const inner = layoutRichText({
       ...options,
@@ -965,8 +1203,11 @@ export const layoutRichText = (options: RichTextLayoutOptions): RichTextLayoutRe
     }
   }
 
+  const hasPositiveHeight = Number.isFinite(options.height) && options.height > 0
   const innerWidth = Math.max(1, options.width - inset[1] - inset[3])
-  const innerHeight = Math.max(1, options.height - inset[0] - inset[2])
+  const innerHeight = hasPositiveHeight ? Math.max(1, options.height - inset[0] - inset[2]) : 0
+  const fit = !!options.fit && hasPositiveHeight
+  const vAlign = hasPositiveHeight ? options.vAlign : 'top'
   const defaultSize = options.defaultSize ?? DEFAULT_TEXT_FONT_SIZE
   const lineHeight = options.lineHeight ?? 1.5
   const letterSpacing = options.letterSpacing || 0
@@ -1004,7 +1245,7 @@ export const layoutRichText = (options: RichTextLayoutOptions): RichTextLayoutRe
     }
   })
   if (!mathMeasured && mathReady.value) applyMeasuredMathBoxes(blocks, measureInlineMathBox)
-  const fitScale = options.fit
+  const fitScale = fit
     ? textFitScaleForHtml(html, {
         innerWidth,
         innerHeight,
@@ -1025,9 +1266,9 @@ export const layoutRichText = (options: RichTextLayoutOptions): RichTextLayoutRe
   const preparedLines = prepareLines(blocks, extrasByBlock, innerWidth, options.defaultFontFamily, options.defaultColor, fitScale, lineHeight, letterSpacing)
   let totalHeight = preparedLines.reduce((sum, line) => sum + line.height, 0)
   totalHeight += blocks.reduce((sum, block, index) => sum + paragraphGap(blocks[index - 1], block, paragraphSpace), 0) + (blocks.at(-1)?.marginBottom ?? 0)
-  const vOffset = options.vAlign === 'middle'
+  const vOffset = vAlign === 'middle'
     ? Math.max(0, (innerHeight - totalHeight) / 2)
-    : options.vAlign === 'bottom'
+    : vAlign === 'bottom'
       ? Math.max(0, innerHeight - totalHeight)
       : 0
 
@@ -1195,7 +1436,7 @@ export const paintRichText = (
   ctx: CanvasRenderingContext2D,
   options: CanvasTextPaintOptions,
 ): number => {
-  if (!options.html || options.width <= 0 || options.height <= 0) return 0
+  if (!options.html || !(options.width > 0) || (options.vertical && !(options.height > 0))) return 0
   const layout = layoutRichText({ ...options, measureCtx: ctx })
   if (!layout.lines.length) return 0
 

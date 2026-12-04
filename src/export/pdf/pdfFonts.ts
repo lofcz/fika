@@ -241,6 +241,7 @@ export interface ShapedGlyphSegment {
   entry: EmbeddedFontEntry
   syntheticBold: boolean
   syntheticItalic: boolean
+  syntheticScript?: 'sub' | 'sup'
 }
 
 /** Shared decoded-TTF cache across PDF export sessions in the same runtime/worker. */
@@ -301,6 +302,116 @@ const SAFE_CHAR_FALLBACKS: Record<string, string> = {
   '\u2009': ' ', // thin space
   '\u2002': ' ', // en space
   '\u2003': ' ', // em space
+}
+
+/**
+ * Readable ASCII/Carlito substitutions used ONLY when neither the primary font
+ * nor Carlito has a glyph for a Unicode math operator, so operators like `∥`,
+ * `∖`, `⇄`, `⇒`, `∠` are never silently dropped in headless math fallback.
+ */
+const MISSING_GLYPH_SUBSTITUTIONS: Record<string, string> = {
+  '\u21D2': '→', // ⇒
+  '\u21D0': '←', // ⇐
+  '\u21D4': '↔', // ⇔
+  '\u21C4': '↔', // ⇄
+  '\u21CC': '↔', // ⇌
+  '\u2216': '\\', // ∖
+  '\u2225': '||', // ∥
+  '\u221B': '³√', // ∛
+  '\u223C': '~', // ∼
+}
+
+/**
+ * Typographic subscript/superscript fallback map used ONLY when neither the
+ * primary font nor Carlito contains a native glyph for a Unicode sub/sup
+ * character (e.g. Czech physics formulas `pₕ`, `pₛ`, `pₜ`, `Eₚ`, `Eₖ`, `Uₘ`, `Iₘ`).
+ * The PDF writer renders these base characters scaled down and shifted below/above
+ * the baseline so they look crisp AND extract cleanly in `pdfjs-dist`.
+ */
+const SYNTHETIC_SCRIPT_FALLBACKS: Record<string, { base: string; script: 'sub' | 'sup' }> = {
+  // Unicode subscript Latin letters
+  '\u2090': { base: 'a', script: 'sub' }, // ₐ
+  '\u2091': { base: 'e', script: 'sub' }, // ₑ
+  '\u2092': { base: 'o', script: 'sub' }, // ₒ
+  '\u2093': { base: 'x', script: 'sub' }, // ₓ
+  '\u2094': { base: 'e', script: 'sub' }, // ₔ
+  '\u2095': { base: 'h', script: 'sub' }, // ₕ
+  '\u2096': { base: 'k', script: 'sub' }, // ₖ
+  '\u2097': { base: 'l', script: 'sub' }, // ₗ
+  '\u2098': { base: 'm', script: 'sub' }, // ₘ
+  '\u2099': { base: 'n', script: 'sub' }, // ₙ
+  '\u209A': { base: 'p', script: 'sub' }, // ₚ
+  '\u209B': { base: 's', script: 'sub' }, // ₛ
+  '\u209C': { base: 't', script: 'sub' }, // ₜ
+  '\u1D62': { base: 'i', script: 'sub' }, // ᵢ
+  '\u1D63': { base: 'r', script: 'sub' }, // ᵣ
+  '\u1D64': { base: 'u', script: 'sub' }, // ᵤ
+  '\u1D65': { base: 'v', script: 'sub' }, // ᵥ
+  '\u2C7C': { base: 'j', script: 'sub' }, // ⱼ
+  // Unicode subscript Greek letters
+  '\u1D66': { base: 'β', script: 'sub' }, // ᵦ
+  '\u1D67': { base: 'γ', script: 'sub' }, // ᵧ
+  '\u1D68': { base: 'ρ', script: 'sub' }, // ᵨ
+  '\u1D69': { base: 'φ', script: 'sub' }, // ᵩ
+  '\u1D6A': { base: 'χ', script: 'sub' }, // ᵪ
+  // Unicode subscript digits & operators
+  '\u2080': { base: '0', script: 'sub' }, // ₀
+  '\u2081': { base: '1', script: 'sub' }, // ₁
+  '\u2082': { base: '2', script: 'sub' }, // ₂
+  '\u2083': { base: '3', script: 'sub' }, // ₃
+  '\u2084': { base: '4', script: 'sub' }, // ₄
+  '\u2085': { base: '5', script: 'sub' }, // ₅
+  '\u2086': { base: '6', script: 'sub' }, // ₆
+  '\u2087': { base: '7', script: 'sub' }, // ₇
+  '\u2088': { base: '8', script: 'sub' }, // ₈
+  '\u2089': { base: '9', script: 'sub' }, // ₉
+  '\u208A': { base: '+', script: 'sub' }, // ₊
+  '\u208B': { base: '-', script: 'sub' }, // ₋
+  '\u208C': { base: '=', script: 'sub' }, // ₌
+  '\u208D': { base: '(', script: 'sub' }, // ₍
+  '\u208E': { base: ')', script: 'sub' }, // ₎
+  // Unicode superscript digits & operators
+  '\u2070': { base: '0', script: 'sup' }, // ⁰
+  '\u00B9': { base: '1', script: 'sup' }, // ¹
+  '\u00B2': { base: '2', script: 'sup' }, // ²
+  '\u00B3': { base: '3', script: 'sup' }, // ³
+  '\u2074': { base: '4', script: 'sup' }, // ⁴
+  '\u2075': { base: '5', script: 'sup' }, // ⁵
+  '\u2076': { base: '6', script: 'sup' }, // ⁶
+  '\u2077': { base: '7', script: 'sup' }, // ⁷
+  '\u2078': { base: '8', script: 'sup' }, // ⁸
+  '\u2079': { base: '9', script: 'sup' }, // ⁹
+  '\u207A': { base: '+', script: 'sup' }, // ⁺
+  '\u207B': { base: '-', script: 'sup' }, // ⁻
+  '\u207C': { base: '=', script: 'sup' }, // ⁼
+  '\u207D': { base: '(', script: 'sup' }, // ⁽
+  '\u207E': { base: ')', script: 'sup' }, // ⁾
+  // Unicode superscript Latin letters
+  '\u2071': { base: 'i', script: 'sup' }, // ⁱ
+  '\u207F': { base: 'n', script: 'sup' }, // ⁿ
+  '\u1D43': { base: 'a', script: 'sup' }, // ᵃ
+  '\u1D47': { base: 'b', script: 'sup' }, // ᵇ
+  '\u1D9C': { base: 'c', script: 'sup' }, // ᶜ
+  '\u1D48': { base: 'd', script: 'sup' }, // ᵈ
+  '\u1D49': { base: 'e', script: 'sup' }, // ᵉ
+  '\u1DA0': { base: 'f', script: 'sup' }, // ᶠ
+  '\u1D4D': { base: 'g', script: 'sup' }, // ᵍ
+  '\u02B0': { base: 'h', script: 'sup' }, // ʰ
+  '\u02B2': { base: 'j', script: 'sup' }, // ʲ
+  '\u1D4F': { base: 'k', script: 'sup' }, // ᵏ
+  '\u02E1': { base: 'l', script: 'sup' }, // ˡ
+  '\u1D50': { base: 'm', script: 'sup' }, // ᵐ
+  '\u1D52': { base: 'o', script: 'sup' }, // ᵒ
+  '\u1D56': { base: 'p', script: 'sup' }, // ᵖ
+  '\u02B3': { base: 'r', script: 'sup' }, // ʳ
+  '\u02E2': { base: 's', script: 'sup' }, // ˢ
+  '\u1D57': { base: 't', script: 'sup' }, // ᵗ
+  '\u1D58': { base: 'u', script: 'sup' }, // ᵘ
+  '\u1D5B': { base: 'v', script: 'sup' }, // ᵛ
+  '\u02B7': { base: 'w', script: 'sup' }, // ʷ
+  '\u02E3': { base: 'x', script: 'sup' }, // ˣ
+  '\u02B8': { base: 'y', script: 'sup' }, // ʸ
+  '\u1DBB': { base: 'z', script: 'sup' }, // ᶻ
 }
 
 export class PdfFontManager {
@@ -374,6 +485,9 @@ export class PdfFontManager {
     bold = false,
     italic = false,
   ): Promise<ShapedGlyphSegment[]> {
+    // Normalize NFD/decomposed combining diacritics (e.g. `e\u0301`, `S\u030c`) into
+    // precomposed NFC codepoints so bundled TrueType fonts match every Latin glyph cleanly.
+    const normalized = text.normalize('NFC')
     const spec = resolvePdfFontSpec(fontFamily, bold, italic)
     const primary = await this.getFont(spec.key)
     const fallbackKey = pickCarlitoWeight(bold, italic)
@@ -383,6 +497,7 @@ export class PdfFontManager {
     let currentEntry: EmbeddedFontEntry | null = null
     let currentSynBold = false
     let currentSynItalic = false
+    let currentSynScript: 'sub' | 'sup' | undefined
     let currentText = ''
 
     const flush = () => {
@@ -392,12 +507,35 @@ export class PdfFontManager {
           entry: currentEntry,
           syntheticBold: currentSynBold,
           syntheticItalic: currentSynItalic,
+          ...(currentSynScript ? { syntheticScript: currentSynScript } : {}),
         })
       }
       currentText = ''
     }
 
-    for (const rawChar of text) {
+    const pushGlyph = (
+      entry: EmbeddedFontEntry,
+      glyph: string,
+      synBold: boolean,
+      synItalic: boolean,
+      synScript?: 'sub' | 'sup',
+    ) => {
+      if (
+        entry !== currentEntry
+        || synBold !== currentSynBold
+        || synItalic !== currentSynItalic
+        || synScript !== currentSynScript
+      ) {
+        flush()
+        currentEntry = entry
+        currentSynBold = synBold
+        currentSynItalic = synItalic
+        currentSynScript = synScript
+      }
+      currentText += glyph
+    }
+
+    for (const rawChar of normalized) {
       const ch = SAFE_CHAR_FALLBACKS[rawChar] !== undefined ? SAFE_CHAR_FALLBACKS[rawChar] : rawChar
       if (!ch) continue
       const cp = ch.codePointAt(0)
@@ -415,18 +553,34 @@ export class PdfFontManager {
           synItalic = false
         }
         else {
+          const scriptFallback = SYNTHETIC_SCRIPT_FALLBACKS[ch]
+          if (scriptFallback) {
+            const baseCp = scriptFallback.base.codePointAt(0)
+            if (baseCp !== undefined) {
+              if (primary.hasGlyph(baseCp)) {
+                pushGlyph(primary, scriptFallback.base, spec.syntheticBold, spec.syntheticItalic, scriptFallback.script)
+                continue
+              }
+              if (fallback.hasGlyph(baseCp)) {
+                pushGlyph(fallback, scriptFallback.base, false, false, scriptFallback.script)
+                continue
+              }
+            }
+          }
+          const sub = MISSING_GLYPH_SUBSTITUTIONS[ch]
+          if (sub && sub !== ch) {
+            for (const subCh of sub) {
+              const subCp = subCh.codePointAt(0)
+              if (subCp === undefined || !fallback.hasGlyph(subCp)) continue
+              pushGlyph(fallback, subCh, false, false)
+            }
+          }
           // Character missing from both primary and Carlito (e.g. color emoji): skip safely rather than crashing!
           continue
         }
       }
 
-      if (chosenEntry !== currentEntry || synBold !== currentSynBold || synItalic !== currentSynItalic) {
-        flush()
-        currentEntry = chosenEntry
-        currentSynBold = synBold
-        currentSynItalic = synItalic
-      }
-      currentText += ch
+      pushGlyph(chosenEntry, ch, synBold, synItalic)
     }
     flush()
     return segments

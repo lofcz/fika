@@ -1,12 +1,13 @@
 
 import { CLIPPATHS, ClipPathTypes } from '@/configs/imageClip';
+import { normalizeImageClipRange } from '@/utils/imageClip';
 import type { PPTImageElement } from '@/types/slides';
 export default (element: any) => {
   const clipShape = (() => {
     let _clipShape = CLIPPATHS.rect;
     if (element.clip) {
       const shape = element.clip.shape || ClipPathTypes.RECT;
-      _clipShape = CLIPPATHS[shape];
+      _clipShape = CLIPPATHS[shape] || CLIPPATHS.rect;
     }
     if (_clipShape.radius !== undefined && element.radius) {
       _clipShape = {
@@ -26,9 +27,9 @@ export default (element: any) => {
         height: '100%'
       };
     }
-    const [start, end] = element.clip.range;
-    const widthScale = (end[0] - start[0]) / 100;
-    const heightScale = (end[1] - start[1]) / 100;
+    const [start, end] = normalizeImageClipRange(element.clip.range);
+    const widthScale = Math.max(0.0001, (end[0] - start[0]) / 100);
+    const heightScale = Math.max(0.0001, (end[1] - start[1]) / 100);
     const left = start[0] / widthScale;
     const top = start[1] / heightScale;
     return {

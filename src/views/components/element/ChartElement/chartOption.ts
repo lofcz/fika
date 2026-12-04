@@ -69,7 +69,8 @@ const labelStyle = (m: ChartMetrics, color?: string) => ({
   fontWeight: 500 as const
 });
 const cartesianGrid = (m: ChartMetrics, hasLegend: boolean): GridComponentOption => ({
-  containLabel: true,
+  outerBoundsMode: 'same',
+  outerBoundsContain: 'axisLabel',
   top: m.px(10),
   right: m.px(8),
   left: m.px(4),

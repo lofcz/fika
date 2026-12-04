@@ -26,6 +26,7 @@ import { renderMermaidForImage } from '@/utils/mermaid';
 import { codeElementPptxBox, codeElementToPptxText } from '@/utils/codePptxExport';
 import { formatCodeShapeName } from '@/utils/codeShapeTag';
 import { getPPTXImageCrop } from '@/utils/pptxUnit';
+import { normalizeImageClipRange } from '@/utils/imageClip';
 import { encrypt } from '@/utils/crypto';
 import { tryGetCleanRetainedPackage } from '@/utils/pptxSourcePackage';
 import { getPlaceholderBaselineHeight } from '@/utils/placeholderLayout';
@@ -1963,7 +1964,7 @@ export function createPresentationExporter(
               applyObjectMeta(options as Record<string, unknown>, el, hiddenIds);
               if (el.clip) {
                 if (el.clip.shape === 'ellipse') options.rounding = true;
-                const crop = getPPTXImageCrop(el.width, el.height, el.clip.range, ratioPx2Inch);
+                const crop = getPPTXImageCrop(el.width, el.height, normalizeImageClipRange(el.clip.range), ratioPx2Inch);
                 options.w = crop.imageWidth;
                 options.h = crop.imageHeight;
                 options.sizing = {

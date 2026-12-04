@@ -1,4 +1,5 @@
 import type { ImageClipDataRange } from '@/types/slides';
+import { normalizeImageClipRange } from '@/utils/imageClip';
 
 export const PPTX_PX_PER_INCH = 96;
 export const PPTX_POINTS_PER_INCH = 72;
@@ -13,9 +14,9 @@ export const getPPTXImportScale = (sourceWidth: number, targetViewportSize?: num
  * `pxPerInch` defaults to 96; pass the export `ratioPx2Inch` when the deck viewport is scaled.
  */
 export const getPPTXImageCrop = (width: number, height: number, range: ImageClipDataRange, pxPerInch: number = PPTX_PX_PER_INCH) => {
-  const [[startX, startY], [endX, endY]] = range;
-  const widthScale = (endX - startX) / 100;
-  const heightScale = (endY - startY) / 100;
+  const [[startX, startY], [endX, endY]] = normalizeImageClipRange(range);
+  const widthScale = Math.max(0.0001, (endX - startX) / 100);
+  const heightScale = Math.max(0.0001, (endY - startY) / 100);
   const imageWidth = width / widthScale / pxPerInch;
   const imageHeight = height / heightScale / pxPerInch;
   return {

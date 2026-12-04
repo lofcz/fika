@@ -17,6 +17,7 @@ import type {
 } from '@/types/slides'
 import { frameClipPolygon } from '@/utils/nestedFrames'
 import { CLIPPATHS, ClipPathTypes } from '@/configs/imageClip'
+import { normalizeImageClipRange } from '@/utils/imageClip'
 import { DEFAULT_CHART_LINE_COLOR } from '@/configs/chart'
 import { getLineElementRenderPath, getTableThemeColors } from '@/utils/element'
 import { resolveOutlineRadiusPx, resolveShapePaintPath } from '@/utils/elementOutline'
@@ -33,6 +34,7 @@ import {
   resolveLiveTextPaint,
   resolvePlaceholderColor,
   resolveTableCellFill,
+  resolveTableCellTextColor,
 } from '@/utils/textContrast'
 import { isUnfilledPlaceholder, placeholderAlignOf, placeholderPromptHtml } from '@/utils/placeholderPaint'
 import { placeholderPromptSizeOf, placeholderTypedSizeOf, placeholderWeightOf } from '@/configs/textPresets'
@@ -370,7 +372,7 @@ const paintImage = (
     if (bitmap) {
       ctx.filter = imageFilter(element)
       if (element.clip) {
-        const [start, end] = element.clip.range
+        const [start, end] = normalizeImageClipRange(element.clip.range)
         const sx = bitmap.width * start[0] / 100
         const sy = bitmap.height * start[1] / 100
         const sw = bitmap.width * (end[0] - start[0]) / 100
@@ -642,6 +644,7 @@ const paintLatex = (
 }
 
 const escapeCellHtml = (text: string) => text
+  .replace(/&nbsp;/gi, '\u00A0')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
   .replace(/>/g, '&gt;')
@@ -740,13 +743,15 @@ const paintTable = (
         }
       }
       const ownFill = resolveTableCellFill(element, row, col)
+      let cellFill: string | null = ownFill
       if (ownFill) {
         ctx.fillStyle = ownFill
         ctx.fillRect(x, row * rowHeight, width, height)
       }
       else if (element.theme) {
         const colors = getTableThemeColors(element.theme.color)
-        ctx.fillStyle = row % 2 ? colors.stripe : colors.stripeAlt
+        cellFill = row % 2 ? colors.stripe : colors.stripeAlt
+        ctx.fillStyle = cellFill
         ctx.fillRect(x, row * rowHeight, width, height)
       }
       const border = element.outline
@@ -778,14 +783,16 @@ const paintTable = (
       ctx.beginPath()
       ctx.rect(x, row * rowHeight, width, height)
       ctx.clip()
+      const cellColor = resolveTableCellTextColor(element, row, col, theme.fontColor, cellFill)
+      const cellStyle = cell.style ? { ...cell.style, color: cellColor } : { color: cellColor }
       paintRichText(ctx, {
-        html: tableTextHtml(cell.text || '', cell.style, theme.fontColor, cell.textFormat),
+        html: tableTextHtml(cell.text || '', cellStyle, cellColor, cell.textFormat),
         x,
         y: row * rowHeight,
         width,
         height,
         defaultFontFamily: resolvePaintFontFamily(cell.style?.fontname || theme.fontName),
-        defaultColor: cell.style?.color || theme.fontColor,
+        defaultColor: cellColor,
         defaultSize: parseFloat(cell.style?.fontsize || '14') || 14,
         lineHeight: 1.45,
         paragraphSpace: 0,

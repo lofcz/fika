@@ -26,10 +26,12 @@ import { frameClipPolygon } from '@/utils/nestedFrames'
 import { getLineElementRenderPath, getTableThemeColors } from '@/utils/element'
 import { resolveOutlineRadiusPx, resolveShapePaintPath, roundedRectOutlinePath } from '@/utils/elementOutline'
 import { imageCornerRadius, imageOpacity, lineDashArray, outlineDashArray } from '@/utils/elementPaint'
+import { normalizeImageClipRange } from '@/utils/imageClip'
 import { elementLocksTextBox, resolveTextBoxLayout } from '@/utils/placeholderLayout'
 import { isUnfilledPlaceholder, placeholderAlignOf, placeholderPromptHtml } from '@/utils/placeholderPaint'
 import { DEFAULT_TEXT_FONT_SIZE, resolvePaintFontFamily } from '@/utils/textFit'
 import {
+  fixColorForBackgrounds,
   preferredInk,
   resolveChartElementSeriesColors,
   resolveChartLabelColor,
@@ -38,13 +40,17 @@ import {
   resolvePlaceholderColor,
   resolveSlideSurfaceColors,
   resolveTableCellFill,
+  resolveTableCellTextColor,
+  rewriteHtmlTextColors,
 } from '@/utils/textContrast'
+import { toPoints } from '@/utils/svgPathParser'
 import { latexFallbackText } from '@/utils/inlineMathBox'
+import { toHfmathLatex } from '@/utils/latex'
 import { deckHasMath, ensureMathliveReady } from '@/utils/math'
 import { ensureHfmath } from '@/utils/hfmathLazy'
 import { highlightCodeTokens } from '@/utils/codeHighlight'
 import { hexForPptx, mixHex } from '@/utils/codePptxExport'
-import { layoutRichText, type RichTextLayoutResult, type RichTextPositionedMath } from '@/paint/textPainter'
+import { layoutRichText, normalizeTextInset, type RichTextLayoutResult, type RichTextPositionedMath } from '@/paint/textPainter'
 import { tableTextHtml } from '@/paint/slidePainter'
 import { collectRasterJobs, ensureMathFontsLoaded, getChartRaster, getInlineMathRaster, getLatexRaster, getMermaidRaster } from '@/paint/rasterResources'
 import { getChartOption, expandChartThemeColors } from '@/views/components/element/ChartElement/chartOption'
@@ -107,22 +113,138 @@ async function ensureSvgEcharts() {
   return svgEchartsPromise
 }
 
+const finiteOrZero = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const finiteNonNeg = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0)
+const finitePositive = (v: unknown, fallback: number): number => (
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback
+)
+const sanitizeOpacity = (v: unknown): number => (
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1
+)
+
+/**
+ * Headless hfmath vector fallback lacks glyphs for non-ASCII Latin diacritics
+ * (Czech/Slovak/Polish/etc.), mis-renders environments such as `\begin{cases}`,
+ * corrupts subscripts inside `\mathrm{...}` (e.g. `\mathrm{H_2SO_4}`), overlaps
+ * glyphs after `\neq`/`\ne`, and draws unknown macros literally as raw TeX text.
+ * Skip hfmath SVG path generation for those so the PDF writer uses crisp TrueType `fallbackText`.
+ */
+const HFMATH_UNSUPPORTED_LATEX_RE = /[\u00C0-\u024F\u1E00-\u1EFF]|\\begin\s*\{\s*(?:cases|dcases|rcases|array|vmatrix|Vmatrix|gather\*?|split)\s*\}/
+
+const HFMATH_SUPPORTED_COMMANDS = new Set([
+  'frac', 'binom', 'sqrt', 'langle', 'rangle', 'begin', 'end', 'left', 'right', 'middle',
+  'cdot', 'pm', 'mp', 'times', 'div', 'leqq', 'geqq', 'leq', 'geq', 'propto', 'sim', 'equiv',
+  'dagger', 'ddagger', 'ell', 'vec', 'overrightarrow', 'overleftarrow', 'bar', 'overline',
+  'widehat', 'hat', 'acute', 'grave', 'breve', 'tilde', 'underline', 'not',
+  'exists', 'in', 'subset', 'supset', 'cup', 'cap', 'infty', 'partial', 'nabla', 'aleph',
+  'wp', 'therefore', 'mid', 'sum', 'prod', 'bigoplus', 'bigodot', 'int', 'oint', 'oplus',
+  'odot', 'perp', 'angle', 'triangle', 'Box', 'rightarrow', 'to', 'leftarrow', 'gets', 'circ',
+  'bigcirc', 'bullet', 'star', 'diamond', 'ast', 'log', 'ln', 'exp', 'mod', 'lim',
+  'sin', 'cos', 'tan', 'csc', 'sec', 'cot', 'sinh', 'cosh', 'tanh', 'csch', 'sech', 'coth',
+  'arcsin', 'arccos', 'arctan', 'arccsc', 'arcsec', 'arccot',
+  'text', 'mathnormal', 'mathrm', 'mathit', 'mathbf', 'mathsf', 'mathtt', 'mathfrak',
+  'mathcal', 'mathbb', 'mathscr', 'rm', 'it', 'bf', 'sf', 'tt', 'frak', 'cal', 'bb', 'scr',
+  'quad',
+  'alpha', 'beta', 'gamma', 'delta', 'varepsilon', 'zeta', 'eta', 'vartheta', 'iota', 'kappa',
+  'lambda', 'mu', 'nu', 'xi', 'omicron', 'pi', 'rho', 'sigma', 'tau', 'upsilon', 'varphi',
+  'chi', 'psi', 'omega', 'epsilon', 'theta', 'phi', 'varsigma',
+  'Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta', 'Iota', 'Kappa',
+  'Lambda', 'Mu', 'Nu', 'Xi', 'Omicron', 'Pi', 'Rho', 'Sigma', 'Tau', 'Upsilon', 'Phi',
+  'Chi', 'Psi', 'Omega',
+])
+
+const HFMATH_TEXT_STYLE_MACRO_RE = /\\(?:mathrm|text|mathbf|mathsf|mathtt|rm)\s*\{/g
+
+function hasScriptInsideTextStyleMacro(latex: string): boolean {
+  HFMATH_TEXT_STYLE_MACRO_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = HFMATH_TEXT_STYLE_MACRO_RE.exec(latex)) !== null) {
+    let depth = 1
+    let i = m.index + m[0].length
+    while (i < latex.length && depth > 0) {
+      const ch = latex[i]
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (ch === '{') depth++
+      else if (ch === '}') depth--
+      else if (ch === '_' || ch === '^') return true
+      i++
+    }
+  }
+  return false
+}
+
+function normalizeForHfmath(latex: string): string {
+  return toHfmathLatex(latex).replace(/\\qquad(?![A-Za-z])/g, '\\quad\\quad')
+}
+
+function canRenderWithHfmath(latex: string): boolean {
+  const normalized = normalizeForHfmath(latex)
+  if (!normalized) return false
+  if (HFMATH_UNSUPPORTED_LATEX_RE.test(normalized)) return false
+  if (hasScriptInsideTextStyleMacro(normalized)) return false
+  for (const m of normalized.matchAll(/\\([A-Za-z]+)/g)) {
+    if (!HFMATH_SUPPORTED_COMMANDS.has(m[1])) return false
+  }
+  return true
+}
+
+function measureSvgPathBounds(d: string): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (!d) return null
+  try {
+    const cmds = toPoints(d)
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    const visit = (x?: number, y?: number) => {
+      if (typeof x === 'number' && Number.isFinite(x)) {
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+      }
+      if (typeof y === 'number' && Number.isFinite(y)) {
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+    }
+    for (const cmd of cmds) {
+      visit(cmd.x, cmd.y)
+      if (cmd.curve && cmd.curve.type === 'cubic') {
+        visit(cmd.curve.x1, cmd.curve.y1)
+        visit(cmd.curve.x2, cmd.curve.y2)
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+      return null
+    }
+    return { minX, minY, maxX, maxY }
+  }
+  catch {
+    return null
+  }
+}
+
 function toSceneGradient(gradient: Gradient, width: number, height: number): SlideSceneGradient {
   return {
     type: gradient.type,
-    rotate: gradient.rotate || 0,
-    stops: gradient.colors.length ? gradient.colors.map(s => ({ pos: s.pos, color: s.color })) : [{ pos: 0, color: '#ffffff' }],
-    width,
-    height,
+    rotate: finiteOrZero(gradient.rotate),
+    stops: gradient.colors.length
+      ? gradient.colors.map(s => ({ pos: finiteOrZero(s.pos), color: s.color }))
+      : [{ pos: 0, color: '#ffffff' }],
+    width: finiteNonNeg(width),
+    height: finiteNonNeg(height),
   }
 }
 
 function toSceneStroke(outline?: PPTElementOutline): SlideSceneStroke | undefined {
-  if (!outline?.width || outline.width <= 0) return undefined
+  const width = finiteNonNeg(outline?.width)
+  if (!(width > 0)) return undefined
   return {
-    color: outline.color || '#18181b',
-    width: outline.width,
-    dash: outlineDashArray(outline.style, outline.width),
+    color: outline?.color || '#18181b',
+    width,
+    dash: outlineDashArray(outline?.style, width),
     lineCap: 'butt',
     lineJoin: 'miter',
     miterLimit: 8,
@@ -130,14 +252,15 @@ function toSceneStroke(outline?: PPTElementOutline): SlideSceneStroke | undefine
 }
 
 function toElementTransform(
-  el: { left: number; top: number; width: number; height: number; rotate?: number; flipH?: boolean; flipV?: boolean },
+  el: { left?: number; top?: number; width?: number; height?: number; rotate?: number; flipH?: boolean; flipV?: boolean },
 ): SlideSceneTransform {
+  const rotate = finiteOrZero(el.rotate)
   return {
-    x: el.left,
-    y: el.top,
-    width: el.width,
-    height: el.height,
-    ...(el.rotate ? { rotate: el.rotate } : {}),
+    x: finiteOrZero(el.left),
+    y: finiteOrZero(el.top),
+    width: finiteNonNeg(el.width),
+    height: finiteNonNeg(el.height),
+    ...(rotate ? { rotate } : {}),
     ...(el.flipH ? { flipH: true } : {}),
     ...(el.flipV ? { flipV: true } : {}),
   }
@@ -149,11 +272,17 @@ function resolveElementLink(
   slideIndexById?: ReadonlyMap<string, number>,
 ): SlideSceneLink | undefined {
   if (!link?.target) return undefined
+  const safeRect = {
+    x: finiteOrZero(rect.x),
+    y: finiteOrZero(rect.y),
+    width: finiteNonNeg(rect.width),
+    height: finiteNonNeg(rect.height),
+  }
   if (link.type === 'slide') {
     const idx = slideIndexById?.get(link.target)
-    return { type: 'slide', target: link.target, slideIndex: idx, ...rect }
+    return { type: 'slide', target: link.target, slideIndex: idx, ...safeRect }
   }
-  return { type: 'web', target: link.target, ...rect }
+  return { type: 'web', target: link.target, ...safeRect }
 }
 
 function parsePngDimensions(bytes: Uint8Array): { width: number; height: number } | null {
@@ -388,19 +517,21 @@ function hasNonOpacityImageFilters(element: PPTImageElement): boolean {
   return false
 }
 
-function buildImageClip(element: PPTImageElement): SlideSceneClip {
+function buildImageClip(element: PPTImageElement, width: number, height: number): SlideSceneClip {
+  const w = finiteNonNeg(width)
+  const h = finiteNonNeg(height)
   const configured = CLIPPATHS[element.clip?.shape || 'rect'] || CLIPPATHS.rect
   if (configured.type === ClipPathTypes.ELLIPSE) {
-    return { kind: 'ellipse', x: 0, y: 0, width: element.width, height: element.height }
+    return { kind: 'ellipse', x: 0, y: 0, width: w, height: h }
   }
   if (configured.type === ClipPathTypes.POLYGON && configured.createPath) {
-    return { kind: 'path', d: configured.createPath(element.width, element.height) }
+    return { kind: 'path', d: configured.createPath(w, h) }
   }
-  const radius = imageCornerRadius(element)
+  const radius = finiteNonNeg(imageCornerRadius({ ...element, width: w, height: h }))
   if (radius > 0) {
-    return { kind: 'roundRect', x: 0, y: 0, width: element.width, height: element.height, radius }
+    return { kind: 'roundRect', x: 0, y: 0, width: w, height: h, radius }
   }
-  return { kind: 'rect', x: 0, y: 0, width: element.width, height: element.height }
+  return { kind: 'rect', x: 0, y: 0, width: w, height: h }
 }
 
 function lineAdjacentPoints(element: PPTLineElement) {
@@ -491,15 +622,18 @@ async function resolveInlineMathLayer(
 
   let path: string | undefined
   let viewBox: [number, number] | undefined
-  if (!raster) {
+  if (!raster && canRenderWithHfmath(item.latex)) {
     try {
       const Hfmath = await ensureHfmath()
-      const eq = new Hfmath(item.latex)
+      const eq = new Hfmath(normalizeForHfmath(item.latex))
       const d = eq.pathd({})
       const box = eq.box({})
-      if (d && box.w > 0 && box.h > 0) {
+      const bounds = measureSvgPathBounds(d)
+      const vbW = Math.max(box.x + box.w + 16, bounds ? bounds.maxX + 8 : 0)
+      const vbH = Math.max(box.y + box.h + 16, bounds ? bounds.maxY + 8 : 0)
+      if (d && Number.isFinite(vbW) && Number.isFinite(vbH) && box.w > 0 && box.h > 0 && vbW > 0 && vbH > 0) {
         path = d
-        viewBox = [box.x + box.w + 16, box.y + box.h + 16]
+        viewBox = [vbW, vbH]
       }
     }
     catch {
@@ -515,12 +649,12 @@ async function resolveInlineMathLayer(
     color: item.color,
     strokeWidth: path ? 1.6 : undefined,
     raster,
-    x: item.x,
-    y: item.y,
-    width: item.width,
-    height: item.height,
+    x: finiteOrZero(item.x),
+    y: finiteOrZero(item.y),
+    width: finiteNonNeg(item.width),
+    height: finiteNonNeg(item.height),
     fallbackText,
-    fontSize: item.fontSize,
+    fontSize: finitePositive(item.fontSize, DEFAULT_TEXT_FONT_SIZE),
     opacity,
     transform,
     frameClip,
@@ -594,11 +728,17 @@ async function emitLatexElement(
   layers: SlideSceneLayer[],
   timeoutMs: number,
 ): Promise<void> {
-  const transform = toElementTransform(element)
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
+  const transform = toElementTransform({ ...element, width: w, height: h })
   const fallbackText = latexFallbackText(element.latex) || element.latex
-  const fontSize = Math.max(10, Math.min(36, element.height * 0.55))
+  const rawFontSize = Math.max(10, Math.min(36, (h > 0 ? h : 24) * 0.55))
+  const maxWidthFontSize = w > 0 && fallbackText.length > 0
+    ? (w * 0.94) / Math.max(1, fallbackText.length * 0.48)
+    : rawFontSize
+  const fontSize = Math.max(8, Math.min(rawFontSize, maxWidthFontSize))
 
-  if (typeof document !== 'undefined' && element.latex) {
+  if (typeof document !== 'undefined' && element.latex && w > 0 && h > 0) {
     try {
       await ensureMathliveReady()
       let source = getLatexRaster(element, () => {})
@@ -617,9 +757,9 @@ async function emitLatexElement(
         if (png) {
           const cssW = 'style' in source && source.style.width ? parseFloat(source.style.width) : png.naturalWidth
           const cssH = 'style' in source && source.style.height ? parseFloat(source.style.height) : png.naturalHeight
-          const rw = cssW > 0 ? cssW : png.naturalWidth
-          const rh = cssH > 0 ? cssH : png.naturalHeight
-          const scale = Math.min(element.width / rw, element.height / rh, 1)
+          const rw = finitePositive(cssW, finitePositive(png.naturalWidth, 1))
+          const rh = finitePositive(cssH, finitePositive(png.naturalHeight, 1))
+          const scale = Math.min(w / rw, h / rh, 1)
           const dw = rw * scale
           const dh = rh * scale
           layers.push({
@@ -627,8 +767,8 @@ async function emitLatexElement(
             latex: element.latex,
             color: element.color,
             raster: png,
-            x: (element.width - dw) / 2,
-            y: (element.height - dh) / 2,
+            x: (w - dw) / 2,
+            y: (h - dh) / 2,
             width: dw,
             height: dh,
             fallbackText,
@@ -645,23 +785,58 @@ async function emitLatexElement(
     }
   }
 
-  let path = element.path || ''
-  let viewBox = element.viewBox
-  let strokeWidth = element.strokeWidth || 0
-  if (!path && element.latex) {
+  const hfmathAllowed = !element.latex || canRenderWithHfmath(element.latex)
+  let path = hfmathAllowed ? (element.path || '') : ''
+  const rawVb = Array.isArray(element.viewBox) ? element.viewBox : undefined
+  let viewBox: [number, number] | undefined = rawVb && Number.isFinite(rawVb[0]) && rawVb[0] > 0 && Number.isFinite(rawVb[1]) && rawVb[1] > 0
+    ? [rawVb[0], rawVb[1]]
+    : undefined
+  let strokeWidth = finiteNonNeg(element.strokeWidth)
+
+  // Saved legacy hfmath paths can have stale/undersized viewBox (e.g. literal `\qquad` baked into
+  // `path` extending far past `viewBox[0]`). Re-generate cleanly when `element.latex` is present
+  // and supported, and always expand `viewBox` to enclose actual path bounds so the rendered formula
+  // scales by `Math.min(el.width / vbW, el.height / vbH)` without ever overflowing `el.width`.
+  if (path) {
+    const savedBounds = measureSvgPathBounds(path)
+    if (
+      savedBounds
+      && element.latex
+      && hfmathAllowed
+      && (!viewBox || savedBounds.maxX > viewBox[0] * 1.05 || savedBounds.maxY > viewBox[1] * 1.05)
+    ) {
+      path = ''
+    }
+  }
+
+  if (!path && element.latex && hfmathAllowed) {
     try {
       const Hfmath = await ensureHfmath()
-      const eq = new Hfmath(element.latex)
+      const eq = new Hfmath(normalizeForHfmath(element.latex))
       const d = eq.pathd({})
       const box = eq.box({})
-      if (d && box.w > 0 && box.h > 0) {
+      const vbW = box.x + box.w + 16
+      const vbH = box.y + box.h + 16
+      if (d && Number.isFinite(vbW) && Number.isFinite(vbH) && box.w > 0 && box.h > 0 && vbW > 0 && vbH > 0) {
         path = d
-        viewBox = [box.x + box.w + 16, box.y + box.h + 16]
-        strokeWidth = element.strokeWidth || 2
+        viewBox = [vbW, vbH]
+        strokeWidth = finitePositive(element.strokeWidth, 2)
       }
     }
     catch {
       // Keep fallbackText only.
+    }
+  }
+
+  if (path) {
+    const bounds = measureSvgPathBounds(path)
+    if (bounds && bounds.maxX > 0 && bounds.maxY > 0) {
+      const minVbW = bounds.maxX + Math.max(0, bounds.minX > 0 ? Math.min(16, bounds.minX) : 8)
+      const minVbH = bounds.maxY + Math.max(0, bounds.minY > 0 ? Math.min(16, bounds.minY) : 8)
+      viewBox = [
+        Math.max(viewBox?.[0] ?? 0, minVbW),
+        Math.max(viewBox?.[1] ?? 0, minVbH),
+      ]
     }
   }
 
@@ -674,8 +849,8 @@ async function emitLatexElement(
     strokeWidth: path ? strokeWidth : undefined,
     x: 0,
     y: 0,
-    width: element.width,
-    height: element.height,
+    width: w,
+    height: h,
     fallbackText,
     fontSize,
     transform,
@@ -689,6 +864,8 @@ async function emitCodeElement(
   layers: SlideSceneLayer[],
   usedFonts: Set<string>,
 ): Promise<void> {
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
   usedFonts.add('JetBrainsMono')
   let lines: Array<Array<{ content: string; color?: string }>>
   let bgHex: string
@@ -706,7 +883,7 @@ async function emitCodeElement(
   }
 
   const gutterHex = mixHex(fgHex, bgHex, 0.4)
-  const fontSize = Math.max(6, element.fontSize || 14)
+  const fontSize = Math.max(6, finitePositive(element.fontSize, 14))
   const lineH = fontSize * CODE_LINE_HEIGHT
   const charW = fontSize * 0.6
   const gutterDigits = String(Math.max(1, lines.length)).length
@@ -714,17 +891,17 @@ async function emitCodeElement(
 
   for (let i = 0; i < lines.length; i++) {
     const lineTop = CODE_PAD_Y + i * lineH
-    if (lineTop > element.height) break
+    if (h > 0 && lineTop > h) break
     const baseline = lineTop + fontSize * 0.8 + (lineH - fontSize) / 2
     let x = CODE_PAD_X
     if (element.showLineNumbers) {
       const numText = `${String(i + 1).padStart(gutterDigits, ' ')}  `
-      const w = numText.length * charW
+      const nw = numText.length * charW
       runs.push({
         text: numText,
         x,
         baseline,
-        width: w,
+        width: nw,
         fontFamily: 'JetBrainsMono',
         fontSize,
         bold: false,
@@ -735,17 +912,17 @@ async function emitCodeElement(
         lineTop,
         lineHeight: lineH,
       })
-      x += w
+      x += nw
     }
     for (const token of lines[i]) {
       const content = token.content
       if (!content) continue
-      const w = content.length * charW
+      const tw = content.length * charW
       runs.push({
         text: content,
         x,
         baseline,
-        width: w,
+        width: tw,
         fontFamily: 'JetBrainsMono',
         fontSize,
         bold: false,
@@ -756,18 +933,18 @@ async function emitCodeElement(
         lineTop,
         lineHeight: lineH,
       })
-      x += w
+      x += tw
     }
   }
 
   layers.push({
     kind: 'code',
-    width: element.width,
-    height: element.height,
-    radius: Math.min(CODE_CORNER_PX, element.width / 2, element.height / 2),
+    width: w,
+    height: h,
+    radius: Math.min(CODE_CORNER_PX, w / 2, h / 2),
     bgColor: bgHex,
     runs,
-    transform: toElementTransform(element),
+    transform: toElementTransform({ ...element, width: w, height: h }),
     frameClip,
   })
 }
@@ -782,10 +959,12 @@ async function emitChartElement(
   timeoutMs: number,
   locale?: string,
 ): Promise<void> {
-  const transform = toElementTransform(element)
-  const radius = resolveOutlineRadiusPx(element.outline?.radius, element.width, element.height)
-  const boxPath = roundedRectOutlinePath(element.width, element.height, radius)
-  if (element.fill) {
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
+  const transform = toElementTransform({ ...element, width: w, height: h })
+  const radius = resolveOutlineRadiusPx(element.outline?.radius, w, h)
+  const boxPath = roundedRectOutlinePath(w, h, radius)
+  if (element.fill && w > 0 && h > 0) {
     layers.push({
       kind: 'path',
       d: boxPath,
@@ -808,60 +987,62 @@ async function emitChartElement(
   usedFonts.add(theme.fontName || 'Inter')
 
   let emitted = false
-  try {
-    const echarts = await ensureSvgEcharts()
-    const chart = echarts.init(null, null, {
-      renderer: 'svg',
-      ssr: true,
-      width: Math.max(1, Math.round(element.width)),
-      height: Math.max(1, Math.round(element.height)),
-    })
+  if (w > 0 && h > 0) {
     try {
-      const option = getChartOption({
-        type: element.chartType,
-        data: element.data,
-        themeColors: expandChartThemeColors(colors),
-        textColor,
-        lineColor,
-        lineSmooth: element.options?.lineSmooth || false,
-        stack: element.options?.stack || false,
-        fontSize: element.options?.fontSize,
-        width: element.width,
-        locale,
+      const echarts = await ensureSvgEcharts()
+      const chart = echarts.init(null, null, {
+        renderer: 'svg',
+        ssr: true,
+        width: Math.max(1, Math.round(w)),
+        height: Math.max(1, Math.round(h)),
       })
-      if (option) {
-        const safeFonts = (value: unknown): unknown => Array.isArray(value)
-          ? value.map(safeFonts)
-          : value && typeof value === 'object'
-            ? Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, k === 'fontFamily' && typeof v === 'string' ? v.replace(/"/g, "'") : safeFonts(v)]))
-            : value
-        chart.setOption({ ...(safeFonts(option) as Record<string, unknown>), animation: false })
-        const svg = chart.renderToSVGString()
-        if (svg && svg.includes('<svg')) {
-          layers.push({
-            kind: 'svg',
-            svg,
-            width: element.width,
-            height: element.height,
-            transform,
-            clip: radius > 0
-              ? { kind: 'roundRect', x: 0, y: 0, width: element.width, height: element.height, radius }
-              : { kind: 'rect', x: 0, y: 0, width: element.width, height: element.height },
-            frameClip,
-          })
-          emitted = true
+      try {
+        const option = getChartOption({
+          type: element.chartType,
+          data: element.data,
+          themeColors: expandChartThemeColors(colors),
+          textColor,
+          lineColor,
+          lineSmooth: element.options?.lineSmooth || false,
+          stack: element.options?.stack || false,
+          fontSize: element.options?.fontSize,
+          width: w,
+          locale,
+        })
+        if (option) {
+          const safeFonts = (value: unknown): unknown => Array.isArray(value)
+            ? value.map(safeFonts)
+            : value && typeof value === 'object'
+              ? Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, k === 'fontFamily' && typeof v === 'string' ? v.replace(/"/g, "'") : safeFonts(v)]))
+              : value
+          chart.setOption({ ...(safeFonts(option) as Record<string, unknown>), animation: false })
+          const svg = chart.renderToSVGString()
+          if (svg && svg.includes('<svg')) {
+            layers.push({
+              kind: 'svg',
+              svg,
+              width: w,
+              height: h,
+              transform,
+              clip: radius > 0
+                ? { kind: 'roundRect', x: 0, y: 0, width: w, height: h, radius }
+                : { kind: 'rect', x: 0, y: 0, width: w, height: h },
+              frameClip,
+            })
+            emitted = true
+          }
         }
       }
+      finally {
+        chart.dispose()
+      }
     }
-    finally {
-      chart.dispose()
+    catch {
+      // Fall back to raster chart below.
     }
-  }
-  catch {
-    // Fall back to raster chart below.
   }
 
-  if (!emitted && typeof document !== 'undefined') {
+  if (!emitted && w > 0 && h > 0 && typeof document !== 'undefined') {
     let source = getChartRaster(element, colors, textColor, lineColor, () => {})
     if (!source) {
       const jobs = collectRasterJobs(() => { getChartRaster(element, colors, textColor, lineColor, () => {}) })
@@ -882,11 +1063,11 @@ async function emitChartElement(
           mime: png.mime,
           x: 0,
           y: 0,
-          width: element.width,
-          height: element.height,
+          width: w,
+          height: h,
           clip: radius > 0
-            ? { kind: 'roundRect', x: 0, y: 0, width: element.width, height: element.height, radius }
-            : { kind: 'rect', x: 0, y: 0, width: element.width, height: element.height },
+            ? { kind: 'roundRect', x: 0, y: 0, width: w, height: h, radius }
+            : { kind: 'rect', x: 0, y: 0, width: w, height: h },
           transform,
           frameClip,
         })
@@ -895,7 +1076,7 @@ async function emitChartElement(
   }
 
   const stroke = toSceneStroke(element.outline)
-  if (stroke) {
+  if (stroke && w > 0 && h > 0) {
     layers.push({
       kind: 'path',
       d: boxPath,
@@ -913,9 +1094,11 @@ async function emitMermaidElement(
   usedFonts: Set<string>,
   timeoutMs: number,
 ): Promise<void> {
-  const transform = toElementTransform(element)
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
+  const transform = toElementTransform({ ...element, width: w, height: h })
   usedFonts.add('Inter')
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && w > 0 && h > 0) {
     try {
       const { renderMermaid } = await import('@/utils/mermaid')
       const svg = await renderMermaid(element.code, `pdf-${element.id}`)
@@ -940,10 +1123,10 @@ async function emitMermaidElement(
       layers.push({
         kind: 'svg',
         svg,
-        width: element.width,
-        height: element.height,
+        width: w,
+        height: h,
         transform,
-        clip: { kind: 'rect', x: 0, y: 0, width: element.width, height: element.height },
+        clip: { kind: 'rect', x: 0, y: 0, width: w, height: h },
         frameClip,
         fallbackRaster,
       })
@@ -955,6 +1138,19 @@ async function emitMermaidElement(
   }
 }
 
+function scaleHtmlFontSizes(html: string, scale: number): string {
+  if (!(scale > 0 && scale < 0.999) || !html) return html
+  return html.replace(
+    /(font-size\s*:\s*)([0-9]+(?:\.[0-9]+)?)(px|pt)\b/gi,
+    (_m, prefix: string, num: string, unit: string) => {
+      const parsed = parseFloat(num)
+      if (!Number.isFinite(parsed) || parsed <= 0) return _m
+      const scaled = Math.max(5, Math.round(parsed * scale * 100) / 100)
+      return `${prefix}${scaled}${unit}`
+    },
+  )
+}
+
 async function emitTableElement(
   element: PPTTableElement,
   theme: SlideTheme,
@@ -962,23 +1158,53 @@ async function emitTableElement(
   layers: SlideSceneLayer[],
   usedFonts: Set<string>,
   timeoutMs: number,
+  pageHeight?: number,
 ): Promise<void> {
-  const rows = element.data.length
+  const rows = Array.isArray(element.data) ? element.data.length : 0
   if (!rows) return
-  const cols = Math.max(element.colWidths.length, ...element.data.map(row => row.length))
-  const fractions = element.colWidths.length
-    ? element.colWidths
-    : Array.from({ length: cols }, () => 1 / Math.max(1, cols))
+  const tableTop = finiteOrZero(element.top)
+  const tableW = finiteNonNeg(element.width)
+  const tableH = finiteNonNeg(element.height)
+  const cellMinHeight = finiteNonNeg(element.cellMinHeight)
+  const rawColWidths = Array.isArray(element.colWidths) ? element.colWidths : []
+  const cols = Math.max(rawColWidths.length, ...element.data.map(row => (Array.isArray(row) ? row.length : 0)))
+  if (!cols) return
+  const sanitizedFractions = rawColWidths.length
+    ? rawColWidths.map(v => finiteNonNeg(v))
+    : Array.from({ length: cols }, () => 1 / cols)
+  const rawTotal = sanitizedFractions.reduce((sum, v) => sum + v, 0)
+  const fractions = rawTotal > 0 ? sanitizedFractions : Array.from({ length: cols }, () => 1 / cols)
   const total = fractions.reduce((sum, v) => sum + v, 0) || 1
-  const widths = fractions.map(v => (element.width * v) / total)
-  const rowHeight = Math.max(element.cellMinHeight, element.height / rows)
-  const occupied = new Set<string>()
-  const cells: SlideSceneTableCell[] = []
+  const widths = fractions.map(v => (tableW * v) / total)
+  const baseRowH = Math.max(cellMinHeight, tableH / rows)
+  const rawMinTableH = Math.max(tableH, rows * cellMinHeight)
+  const cellInset: [number, number, number, number] = [10, 14, 10, 14]
 
+  interface PreparedTableCell {
+    row: number
+    col: number
+    rowSpan: number
+    colSpan: number
+    x: number
+    width: number
+    fill: string | null
+    html: string
+    fontFamily: string
+    color: string
+    defaultSize: number
+    vAlign: 'top' | 'middle' | 'bottom'
+    align: 'left' | 'center' | 'right' | 'justify'
+    cell: PPTTableElement['data'][number][number]
+  }
+
+  const occupied = new Set<string>()
+  const prepared: PreparedTableCell[] = []
+
+  // Pass 1: resolve fills, contrast-safe colors, and cell metadata.
   for (let row = 0; row < rows; row++) {
     let x = 0
     for (let col = 0; col < cols; col++) {
-      const cellWidth = widths[col] || element.width / cols
+      const cellWidth = widths[col] ?? tableW / cols
       if (occupied.has(`${row}:${col}`)) {
         x += cellWidth
         continue
@@ -988,11 +1214,9 @@ async function emitTableElement(
         x += cellWidth
         continue
       }
-      const colSpan = Math.max(1, cell.colspan || 1)
-      const rowSpan = Math.max(1, cell.rowspan || 1)
+      const colSpan = Math.max(1, Math.floor(finitePositive(cell.colspan, 1)))
+      const rowSpan = Math.max(1, Math.min(rows - row, Math.floor(finitePositive(cell.rowspan, 1))))
       const width = widths.slice(col, col + colSpan).reduce((sum, v) => sum + v, 0)
-      const height = rowHeight * rowSpan
-      const y = row * rowHeight
       for (let rr = row; rr < row + rowSpan; rr++) {
         for (let cc = col; cc < col + colSpan; cc++) {
           if (rr !== row || cc !== col) occupied.add(`${rr}:${cc}`)
@@ -1005,68 +1229,194 @@ async function emitTableElement(
         fill = row % 2 ? colors.stripe : colors.stripeAlt
       }
 
-      const borders: SlideSceneTableCell['borders'] = []
-      const border = element.outline
-      if (border) {
-        const edges: Array<[number, number, number, number, number]> = [
-          [cell.style?.borderTopWidth ?? border.width ?? 0, x, y, x + width, y],
-          [cell.style?.borderRightWidth ?? border.width ?? 0, x + width, y, x + width, y + height],
-          [cell.style?.borderBottomWidth ?? border.width ?? 0, x, y + height, x + width, y + height],
-          [cell.style?.borderLeftWidth ?? border.width ?? 0, x, y, x, y + height],
-        ]
-        for (const [edgeWidth, x1, y1, x2, y2] of edges) {
-          if (!(edgeWidth > 0)) continue
-          borders.push({
-            x1,
-            y1,
-            x2,
-            y2,
-            stroke: {
-              color: border.color || '#18181b',
-              width: edgeWidth,
-              dash: outlineDashArray(border.style, edgeWidth),
-              lineCap: 'butt',
-              lineJoin: 'miter',
-            },
-          })
-        }
-      }
-
-      const html = (cell.textFormat === 'html' && typeof document === 'undefined')
+      const color = resolveTableCellTextColor(element, row, col, theme.fontColor, fill)
+      const effectiveStyle = cell.style ? { ...cell.style, color } : { color }
+      let html = (cell.textFormat === 'html' && typeof document === 'undefined')
         ? (cell.text || '')
-        : tableTextHtml(cell.text || '', cell.style, theme.fontColor, cell.textFormat)
-      const layout = layoutRichText({
-        html,
-        x,
-        y,
-        width,
-        height,
-        defaultFontFamily: resolvePaintFontFamily(cell.style?.fontname || theme.fontName),
-        defaultColor: cell.style?.color || theme.fontColor,
-        defaultSize: parseFloat(cell.style?.fontsize || '14') || 14,
-        lineHeight: 1.45,
-        paragraphSpace: 0,
-        inset: [10, 14, 10, 14],
-        vAlign: cell.style?.vAlign || 'middle',
-        align: cell.style?.align || 'left',
-        fit: false,
-      })
-      const { runs, mathItems: positionedMath } = collectLayoutRunsAndMath(layout, usedFonts)
-      const mathItems: SlideSceneMathLayer[] = []
-      for (const m of positionedMath) {
-        mathItems.push(await resolveInlineMathLayer(m, undefined, undefined, undefined, timeoutMs))
+        : tableTextHtml(cell.text || '', effectiveStyle, color, cell.textFormat)
+      if (cell.textFormat === 'html' && fill && html) {
+        html = rewriteHtmlTextColors(html, c => fixColorForBackgrounds(c, [fill]))
       }
 
-      cells.push({ x, y, width, height, fill, borders, runs, mathItems })
+      const fontFamily = resolvePaintFontFamily(cell.style?.fontname || theme.fontName)
+      const defaultSize = finitePositive(parseFloat(cell.style?.fontsize || '14'), 14)
+      const vAlign = cell.style?.vAlign || 'middle'
+      const align = cell.style?.align || 'left'
+
+      prepared.push({
+        row,
+        col,
+        rowSpan,
+        colSpan,
+        x,
+        width,
+        fill,
+        html,
+        fontFamily,
+        color,
+        defaultSize,
+        vAlign,
+        align,
+        cell,
+      })
       x += width
       col += colSpan - 1
     }
   }
 
+  const maxAllowedTableH = pageHeight !== undefined && pageHeight > 0 && tableTop < pageHeight
+    ? Math.max(1, pageHeight - 4 - tableTop)
+    : Infinity
+
+  const measureRowsAtScale = (scale: number) => {
+    const isScaled = scale < 0.999
+    const insetY = isScaled ? Math.max(2, Math.round(cellInset[0] * scale)) : cellInset[0]
+    const insetX = isScaled ? Math.max(4, Math.round(cellInset[1] * scale)) : cellInset[1]
+    const scaledInset: [number, number, number, number] = [insetY, insetX, insetY, insetX]
+    const scaledPadY = insetY * 2
+    const scaledLineHeight = isScaled ? Math.max(1.2, 1.45 - (1 - scale) * 0.4) : 1.45
+    const scaledBaseRowH = isScaled ? Math.min(baseRowH * scale, maxAllowedTableH / rows) : baseRowH
+    const heights = Array.from({ length: rows }, () => scaledBaseRowH)
+    const reqHeights: number[] = []
+
+    for (const item of prepared) {
+      const scaledHtml = isScaled ? scaleHtmlFontSizes(item.html, scale) : item.html
+      const scaledSize = isScaled ? Math.max(5, item.defaultSize * scale) : item.defaultSize
+      const measured = layoutRichText({
+        html: scaledHtml,
+        x: 0,
+        y: 0,
+        width: item.width,
+        height: 0,
+        defaultFontFamily: item.fontFamily,
+        defaultColor: item.color,
+        defaultSize: scaledSize,
+        lineHeight: scaledLineHeight,
+        paragraphSpace: 0,
+        inset: scaledInset,
+        vAlign: 'top',
+        align: item.align,
+        fit: false,
+      })
+      const reqH = measured.totalHeight > 0 ? Math.ceil(measured.totalHeight + scaledPadY) : 0
+      reqHeights.push(reqH)
+      if (item.rowSpan === 1 && reqH > heights[item.row]) {
+        heights[item.row] = reqH
+      }
+    }
+
+    // Distribute any remaining height deficit for multi-row spanned cells across their spanned rows.
+    for (let idx = 0; idx < prepared.length; idx++) {
+      const item = prepared[idx]
+      const reqH = reqHeights[idx]
+      if (item.rowSpan <= 1 || !(reqH > 0)) continue
+      let spanSum = 0
+      for (let rr = item.row; rr < item.row + item.rowSpan; rr++) spanSum += heights[rr]
+      if (reqH > spanSum) {
+        const extra = (reqH - spanSum) / item.rowSpan
+        for (let rr = item.row; rr < item.row + item.rowSpan; rr++) heights[rr] += extra
+      }
+    }
+
+    const totalH = heights.reduce((sum, h) => sum + h, 0)
+    return { scale, heights, totalH, inset: scaledInset, lineHeight: scaledLineHeight }
+  }
+
+  let chosen = measureRowsAtScale(1)
+
+  // Bottom-edge shrink-to-fit cap: if row expansion pushed an on-slide table
+  // beyond the bottom of the slide, gracefully scale down cell font sizes and
+  // vertical padding (0.95 -> 0.55) so all rows fit inside the slide without clipping.
+  if (
+    pageHeight !== undefined
+    && pageHeight > 0
+    && tableTop < pageHeight
+    && tableTop + chosen.totalH > pageHeight - 4
+    && chosen.totalH > rawMinTableH + 0.5
+  ) {
+    const candidateScales = [0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55]
+    for (const s of candidateScales) {
+      const candidate = measureRowsAtScale(s)
+      chosen = candidate
+      if (tableTop + candidate.totalH <= pageHeight - 4) break
+    }
+  }
+
+  const rowHeights = chosen.heights
+  const rowOffsets: number[] = []
+  let accY = 0
+  for (let r = 0; r < rows; r++) {
+    rowOffsets.push(accY)
+    accY += rowHeights[r]
+  }
+  const totalTableH = chosen.scale < 0.999 ? accY : Math.max(tableH, accY)
+
+  // Pass 2: position every cell using its final row offset, height, and scale.
+  const cells: SlideSceneTableCell[] = []
+  for (const item of prepared) {
+    const { row, rowSpan, x, width, fill, html, fontFamily, color, defaultSize, vAlign, align, cell } = item
+    const y = rowOffsets[row]
+    let height = 0
+    for (let rr = row; rr < row + rowSpan; rr++) height += rowHeights[rr]
+
+    const borders: SlideSceneTableCell['borders'] = []
+    const border = element.outline
+    if (border) {
+      const edges: Array<[number, number, number, number, number]> = [
+        [finiteNonNeg(cell.style?.borderTopWidth ?? border.width ?? 0), x, y, x + width, y],
+        [finiteNonNeg(cell.style?.borderRightWidth ?? border.width ?? 0), x + width, y, x + width, y + height],
+        [finiteNonNeg(cell.style?.borderBottomWidth ?? border.width ?? 0), x, y + height, x + width, y + height],
+        [finiteNonNeg(cell.style?.borderLeftWidth ?? border.width ?? 0), x, y, x, y + height],
+      ]
+      for (const [edgeWidth, x1, y1, x2, y2] of edges) {
+        if (!(edgeWidth > 0)) continue
+        borders.push({
+          x1,
+          y1,
+          x2,
+          y2,
+          stroke: {
+            color: border.color || '#18181b',
+            width: edgeWidth,
+            dash: outlineDashArray(border.style, edgeWidth),
+            lineCap: 'butt',
+            lineJoin: 'miter',
+          },
+        })
+      }
+    }
+
+    const finalHtml = chosen.scale < 0.999 ? scaleHtmlFontSizes(html, chosen.scale) : html
+    const finalDefaultSize = chosen.scale < 0.999 ? Math.max(5, defaultSize * chosen.scale) : defaultSize
+    const layout = layoutRichText({
+      html: finalHtml,
+      x,
+      y,
+      width,
+      height,
+      defaultFontFamily: fontFamily,
+      defaultColor: color,
+      defaultSize: finalDefaultSize,
+      lineHeight: chosen.lineHeight,
+      paragraphSpace: 0,
+      inset: chosen.inset,
+      vAlign,
+      align,
+      fit: false,
+    })
+    const { runs, mathItems: positionedMath } = collectLayoutRunsAndMath(layout, usedFonts)
+    const mathItems: SlideSceneMathLayer[] = []
+    for (const m of positionedMath) {
+      mathItems.push(await resolveInlineMathLayer(m, undefined, undefined, undefined, timeoutMs))
+    }
+
+    cells.push({ x, y, width, height, fill, borders, runs, mathItems })
+  }
+
   layers.push({
     kind: 'table',
     cells,
-    transform: toElementTransform(element),
+    transform: toElementTransform({ ...element, width: tableW, height: totalTableH }),
     frameClip,
   })
 }
@@ -1078,18 +1428,21 @@ async function emitImageElement(
   links: SlideSceneLink[],
   options: BuildSlideSceneOptions,
 ): Promise<void> {
-  const transform = toElementTransform(element)
-  const clip = buildImageClip(element)
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
+  const transform = toElementTransform({ ...element, width: w, height: h })
+  const clip = buildImageClip(element, w, h)
   const stroke = toSceneStroke(element.outline)
-  const opacity = imageOpacity(element.filters)
-  const link = resolveElementLink(element.link, { x: element.left, y: element.top, width: element.width, height: element.height }, options.slideIndexById)
+  const opacity = sanitizeOpacity(imageOpacity(element.filters))
+  const link = resolveElementLink(element.link, { x: transform.x, y: transform.y, width: w, height: h }, options.slideIndexById)
   if (link) links.push(link)
 
+  const cornerRadius = finiteNonNeg(imageCornerRadius({ ...element, width: w, height: h }))
   const slotStatus = element.mediaState?.status
   if (slotStatus === 'pending' || slotStatus === 'error' || !element.src) {
     layers.push({
       kind: 'path',
-      d: roundedRectOutlinePath(element.width, element.height, imageCornerRadius(element)),
+      d: roundedRectOutlinePath(w, h, cornerRadius),
       fill: slotStatus === 'error' ? '#fdf2f4' : '#eef2f6',
       stroke: stroke ?? { color: slotStatus === 'error' ? 'rgba(225,29,72,0.28)' : 'rgba(100,116,139,0.24)', width: 1 },
       opacity,
@@ -1103,7 +1456,7 @@ async function emitImageElement(
   if (!loaded) {
     layers.push({
       kind: 'path',
-      d: roundedRectOutlinePath(element.width, element.height, imageCornerRadius(element)),
+      d: roundedRectOutlinePath(w, h, cornerRadius),
       fill: '#eef2f6',
       stroke: stroke ?? { color: 'rgba(100,116,139,0.24)', width: 1 },
       opacity,
@@ -1113,11 +1466,11 @@ async function emitImageElement(
     return
   }
 
-  const [[sx, sy], [ex, ey]] = element.clip?.range || [[0, 0], [100, 100]]
+  const [[sx, sy], [ex, ey]] = normalizeImageClipRange(element.clip?.range)
   const spanX = Math.max(0.001, ex - sx)
   const spanY = Math.max(0.001, ey - sy)
-  const destW = (element.width * 100) / spanX
-  const destH = (element.height * 100) / spanY
+  const destW = (w * 100) / spanX
+  const destH = (h * 100) / spanY
   const destX = (-destW * sx) / 100
   const destY = (-destH * sy) / 100
 
@@ -1125,8 +1478,8 @@ async function emitImageElement(
     layers.push({
       kind: 'svg',
       svg: loaded.svg,
-      width: element.width,
-      height: element.height,
+      width: w,
+      height: h,
       opacity,
       transform,
       clip,
@@ -1137,8 +1490,8 @@ async function emitImageElement(
       const outlinePath = clip.kind === 'path' && clip.d
         ? clip.d
         : clip.kind === 'ellipse'
-          ? `M ${element.width / 2} 0 A ${element.width / 2} ${element.height / 2} 0 1 0 ${element.width / 2} ${element.height} A ${element.width / 2} ${element.height / 2} 0 1 0 ${element.width / 2} 0 Z`
-          : roundedRectOutlinePath(element.width, element.height, clip.radius || 0)
+          ? `M ${w / 2} 0 A ${w / 2} ${h / 2} 0 1 0 ${w / 2} ${h} A ${w / 2} ${h / 2} 0 1 0 ${w / 2} 0 Z`
+          : roundedRectOutlinePath(w, h, clip.radius || 0)
       layers.push({ kind: 'path', d: outlinePath, stroke, opacity, transform, frameClip })
     }
     return
@@ -1184,23 +1537,25 @@ async function emitMediaElement(
   layers: SlideSceneLayer[],
   options: BuildSlideSceneOptions,
 ): Promise<void> {
-  const transform = toElementTransform(element)
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
+  const transform = toElementTransform({ ...element, width: w, height: h })
   const loaded = element.poster ? await loadMedia(element.poster, options) : null
   if (loaded?.kind === 'raster') {
-    const iw = Math.max(1, loaded.image.naturalWidth)
-    const ih = Math.max(1, loaded.image.naturalHeight)
-    const scale = Math.max(element.width / iw, element.height / ih)
+    const iw = Math.max(1, finitePositive(loaded.image.naturalWidth, 1))
+    const ih = Math.max(1, finitePositive(loaded.image.naturalHeight, 1))
+    const scale = Math.max(w / iw, h / ih)
     const dw = iw * scale
     const dh = ih * scale
     layers.push({
       kind: 'image',
       bytes: loaded.image.bytes.slice(),
       mime: loaded.image.mime,
-      x: (element.width - dw) / 2,
-      y: (element.height - dh) / 2,
+      x: (w - dw) / 2,
+      y: (h - dh) / 2,
       width: dw,
       height: dh,
-      clip: { kind: 'rect', x: 0, y: 0, width: element.width, height: element.height },
+      clip: { kind: 'rect', x: 0, y: 0, width: w, height: h },
       transform,
       frameClip,
     })
@@ -1208,15 +1563,15 @@ async function emitMediaElement(
   else {
     layers.push({
       kind: 'path',
-      d: roundedRectOutlinePath(element.width, element.height, 0),
+      d: roundedRectOutlinePath(w, h, 0),
       fill: element.type === 'audio' ? element.color || '#71717a' : '#18181b',
       transform,
       frameClip,
     })
   }
-  const r = Math.max(8, Math.min(element.width, element.height) * 0.11)
-  const cx = element.width / 2
-  const cy = element.height / 2
+  const r = Math.max(8, Math.min(w, h) * 0.11)
+  const cx = w / 2
+  const cy = h / 2
   layers.push({
     kind: 'path',
     d: `M ${cx - r} ${cy} A ${r} ${r} 0 1 0 ${cx + r} ${cy} A ${r} ${r} 0 1 0 ${cx - r} ${cy} Z`,
@@ -1243,26 +1598,11 @@ async function emitTextElement(
   usedFonts: Set<string>,
   options: BuildSlideSceneOptions,
 ): Promise<void> {
-  const transform = toElementTransform(element)
-  const opacity = element.opacity ?? 1
-  const radius = resolveOutlineRadiusPx(element.outline?.radius, element.width, element.height)
-  const boxPath = roundedRectOutlinePath(element.width, element.height, radius)
+  const w = finiteNonNeg(element.width)
+  const rawHeight = finiteNonNeg(element.height)
+  const opacity = sanitizeOpacity(element.opacity)
+  const inset = normalizeTextInset(element.inset)
   const stroke = toSceneStroke(element.outline)
-
-  if (element.fill || stroke) {
-    layers.push({
-      kind: 'path',
-      d: boxPath,
-      fill: element.fill || undefined,
-      stroke,
-      opacity,
-      transform,
-      frameClip,
-    })
-  }
-
-  const link = resolveElementLink(element.link, { x: element.left, y: element.top, width: element.width, height: element.height }, options.slideIndexById)
-  if (link) links.push(link)
 
   const showPrompt = !!options.showPlaceholders && isUnfilledPlaceholder(element)
   const painted = showPrompt
@@ -1293,12 +1633,15 @@ async function emitTextElement(
       ? layoutSpec.vAlign
       : 'top'
 
+  // Measure rich text BEFORE building background/border/transform so auto-height
+  // elements (`height <= 0`) inherit their real measured height for fills, outlines,
+  // links, and rotation pivots.
   const rich = layoutRichText({
     html,
     x: 0,
     y: 0,
-    width: element.width,
-    height: element.height,
+    width: w,
+    height: rawHeight,
     defaultFontFamily: resolvePaintFontFamily(element.defaultFontName || theme.fontName),
     defaultColor: showPrompt ? (element.defaultColor || theme.fontColor) : painted!.ink,
     defaultSize: showPrompt
@@ -1309,13 +1652,42 @@ async function emitTextElement(
     lineHeight: element.lineHeight,
     letterSpacing: element.wordSpace,
     paragraphSpace: element.paragraphSpace,
-    inset: element.inset,
+    inset,
     vAlign: effectiveVAlign,
     align: element.placeholder ? placeholderAlignOf(element) : undefined,
     fit: elementLocksTextBox(element),
     minFontSize: element.minFontSize,
     vertical: element.vertical,
   })
+
+  const effectiveHeight = rawHeight > 0
+    ? rawHeight
+    : (rich.totalHeight > 0 ? rich.totalHeight + inset[0] + inset[2] : 0)
+  const transform = toElementTransform({ ...element, width: w, height: effectiveHeight })
+  const radius = resolveOutlineRadiusPx(element.outline?.radius, w, effectiveHeight)
+  const boxPath = roundedRectOutlinePath(w, effectiveHeight, radius)
+
+  if (element.fill || stroke) {
+    layers.push({
+      kind: 'path',
+      d: boxPath,
+      fill: element.fill || undefined,
+      stroke,
+      opacity,
+      transform,
+      frameClip,
+    })
+  }
+
+  const link = resolveElementLink(element.link, { x: transform.x, y: transform.y, width: w, height: effectiveHeight }, options.slideIndexById)
+  if (link) links.push(link)
+
+  const degenerateFixedBox = elementLocksTextBox(element)
+    && rawHeight > 0
+    && (w - inset[1] - inset[3] <= 2 || rawHeight - inset[0] - inset[2] <= 2)
+  const textClip: SlideSceneClip | undefined = degenerateFixedBox
+    ? { kind: 'rect', x: 0, y: 0, width: w, height: effectiveHeight }
+    : undefined
 
   const { runs, mathItems } = collectLayoutRunsAndMath(rich, usedFonts)
   if (runs.length) {
@@ -1326,6 +1698,7 @@ async function emitTextElement(
       transform,
       vertical: rich.vertical || undefined,
       verticalOrigin: rich.verticalOrigin,
+      clip: textClip,
       frameClip,
     })
   }
@@ -1344,12 +1717,16 @@ async function emitShapeElement(
   usedFonts: Set<string>,
   options: BuildSlideSceneOptions,
 ): Promise<void> {
-  const transform = toElementTransform(element)
-  const opacity = element.opacity ?? 1
-  const pathData = resolveShapePaintPath(element)
-  const [vw, vh] = element.viewBox || [element.width, element.height]
-  const scaleX = vw ? element.width / vw : 1
-  const scaleY = vh ? element.height / vh : 1
+  const w = finiteNonNeg(element.width)
+  const h = finiteNonNeg(element.height)
+  const transform = toElementTransform({ ...element, width: w, height: h })
+  const opacity = sanitizeOpacity(element.opacity)
+  const rawVb = Array.isArray(element.viewBox) ? element.viewBox : undefined
+  const vw = rawVb && typeof rawVb[0] === 'number' && Number.isFinite(rawVb[0]) && rawVb[0] > 0 ? rawVb[0] : w
+  const vh = rawVb && typeof rawVb[1] === 'number' && Number.isFinite(rawVb[1]) && rawVb[1] > 0 ? rawVb[1] : h
+  const scaleX = vw > 0 ? w / vw : 1
+  const scaleY = vh > 0 ? h / vh : 1
+  const pathData = resolveShapePaintPath({ ...element, width: w, height: h, viewBox: [vw, vh] })
   const stroke = toSceneStroke(element.outline)
 
   let patternImage: (SlideSceneRasterImage & { width: number; height: number }) | undefined
@@ -1359,8 +1736,8 @@ async function emitShapeElement(
       patternImage = {
         ...loaded.image,
         bytes: loaded.image.bytes.slice(),
-        width: element.width,
-        height: element.height,
+        width: w,
+        height: h,
       }
     }
   }
@@ -1372,7 +1749,7 @@ async function emitShapeElement(
     scaleY,
     fill: !element.gradient && !patternImage && element.fill && element.fill !== 'transparent' ? element.fill : undefined,
     fillRule: 'evenodd',
-    gradient: element.gradient ? toSceneGradient(element.gradient, element.width, element.height) : undefined,
+    gradient: element.gradient ? toSceneGradient(element.gradient, w, h) : undefined,
     patternImage,
     stroke,
     opacity,
@@ -1380,7 +1757,7 @@ async function emitShapeElement(
     frameClip,
   })
 
-  const link = resolveElementLink(element.link, { x: element.left, y: element.top, width: element.width, height: element.height }, options.slideIndexById)
+  const link = resolveElementLink(element.link, { x: transform.x, y: transform.y, width: w, height: h }, options.slideIndexById)
   if (link) links.push(link)
 
   if (element.text?.content) {
@@ -1396,14 +1773,14 @@ async function emitShapeElement(
       html: painted.html,
       x: 0,
       y: 0,
-      width: element.width,
-      height: element.height,
+      width: w,
+      height: h,
       defaultFontFamily: resolvePaintFontFamily(element.text.defaultFontName || theme.fontName),
       defaultColor: painted.ink,
       lineHeight: element.text.lineHeight,
       letterSpacing: element.text.wordSpace,
       paragraphSpace: element.text.paragraphSpace,
-      inset: element.text.inset,
+      inset: normalizeTextInset(element.text.inset),
       vAlign: element.text.align,
       fit: element.text.fixedHeight !== false,
       minFontSize: element.text.minFontSize,
@@ -1424,16 +1801,39 @@ async function emitShapeElement(
   }
 }
 
+function sanitizeLinePoint(pt: unknown): [number, number] {
+  if (Array.isArray(pt) && pt.length >= 2) {
+    return [finiteOrZero(pt[0]), finiteOrZero(pt[1])]
+  }
+  return [0, 0]
+}
+
 function emitLineElement(
   element: PPTLineElement,
   frameClip: SlideScenePoint[] | undefined,
   layers: SlideSceneLayer[],
 ): void {
-  const transform: SlideSceneTransform = { x: element.left, y: element.top, width: 0, height: 0 }
-  const strokeWidth = Math.max(0.5, element.width || 1)
+  const transform: SlideSceneTransform = {
+    x: finiteOrZero(element.left),
+    y: finiteOrZero(element.top),
+    width: 0,
+    height: 0,
+  }
+  const strokeWidth = Math.max(0.5, finitePositive(element.width, 1))
+  const safeStart = sanitizeLinePoint(element.start)
+  const safeEnd = sanitizeLinePoint(element.end)
+  const safeElement: PPTLineElement = {
+    ...element,
+    start: safeStart,
+    end: safeEnd,
+    broken: element.broken ? sanitizeLinePoint(element.broken) : undefined,
+    broken2: element.broken2 ? sanitizeLinePoint(element.broken2) : undefined,
+    curve: element.curve ? sanitizeLinePoint(element.curve) : undefined,
+    cubic: element.cubic ? [sanitizeLinePoint(element.cubic[0]), sanitizeLinePoint(element.cubic[1])] : undefined,
+  }
   layers.push({
     kind: 'path',
-    d: getLineElementRenderPath(element),
+    d: getLineElementRenderPath(safeElement),
     stroke: {
       color: element.color || '#18181b',
       width: strokeWidth,
@@ -1444,12 +1844,13 @@ function emitLineElement(
     transform,
     frameClip,
   })
-  const [afterStart, beforeEnd] = lineAdjacentPoints(element)
-  const startCap = buildLineMarkerPath(element.points[0], element.start, afterStart, strokeWidth)
+  const [afterStart, beforeEnd] = lineAdjacentPoints(safeElement)
+  const points = Array.isArray(element.points) ? element.points : ['', ''] as const
+  const startCap = buildLineMarkerPath(points[0] || '', safeStart, afterStart, strokeWidth)
   if (startCap) {
     layers.push({ kind: 'path', d: startCap, fill: element.color || '#18181b', transform, frameClip })
   }
-  const endCap = buildLineMarkerPath(element.points[1], element.end, beforeEnd, strokeWidth)
+  const endCap = buildLineMarkerPath(points[1] || '', safeEnd, beforeEnd, strokeWidth)
   if (endCap) {
     layers.push({ kind: 'path', d: endCap, fill: element.color || '#18181b', transform, frameClip })
   }
@@ -1463,10 +1864,12 @@ export async function buildSlideScenePage(
 ): Promise<{ page: SlideScenePage; usedFonts: string[] }> {
   const slide = deck.slides[slideIndex]
   if (!slide) throw new Error(`Slide index ${slideIndex} out of range`)
-  const widthPx = Math.max(1, deck.viewportSize)
-  const heightPx = Math.max(1, deck.viewportSize * deck.viewportRatio)
-  const widthPt = (deck.viewportWidthInches ?? 10) * 72
-  const heightPt = widthPt * deck.viewportRatio
+  const viewportSize = finitePositive(deck.viewportSize, 1000)
+  const viewportRatio = finitePositive(deck.viewportRatio, 0.5625)
+  const widthPx = Math.max(1, viewportSize)
+  const heightPx = Math.max(1, viewportSize * viewportRatio)
+  const widthPt = finitePositive(deck.viewportWidthInches, 10) * 72
+  const heightPt = widthPt * viewportRatio
   const timeoutMs = options.timeoutMs ?? 15000
 
   if (typeof document !== 'undefined' && deckHasMath([slide])) {
@@ -1515,7 +1918,9 @@ export async function buildSlideScenePage(
   for (const element of slide.elements) {
     const clipPoly = frameClipPolygon(element, slide.elements)
     if (clipPoly && !clipPoly.length) continue
-    const frameClip = clipPoly?.length ? clipPoly.map(p => ({ x: p.x, y: p.y })) : undefined
+    const frameClip = clipPoly?.length && clipPoly.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))
+      ? clipPoly.map(p => ({ x: p.x, y: p.y }))
+      : undefined
 
     switch (element.type) {
       case 'text':
@@ -1528,7 +1933,7 @@ export async function buildSlideScenePage(
         emitLineElement(element, frameClip, layers)
         break
       case 'table':
-        await emitTableElement(element, deck.theme, frameClip, layers, usedFonts, timeoutMs)
+        await emitTableElement(element, deck.theme, frameClip, layers, usedFonts, timeoutMs, heightPx)
         break
       case 'code':
         await emitCodeElement(element, frameClip, layers, usedFonts)
