@@ -1,8 +1,12 @@
 import type { PptxExportCommand } from '../utils/pptxExportCommands'
-import type { PDFDocument } from 'pdf-lib'
+import type { PDFDocument } from '@cantoo/pdf-lib'
+import type { VectorPdfSession } from '../export/pdf/pdfWriter'
+
 let pdf: PDFDocument | undefined
+let vectorPdf: VectorPdfSession | undefined
 let marks: any
 const scope = globalThis as unknown as { onmessage: (event: MessageEvent) => void; postMessage: (data: unknown, transfer?: Transferable[]) => void }
+
 async function run(task: string, data: any): Promise<any> {
   if (task === 'font') {
     const { woff2Decode } = await import('woff-lib/woff2/decode')
@@ -43,8 +47,44 @@ async function run(task: string, data: any): Promise<any> {
     }
     return new Uint8Array(bytes).buffer
   }
+  if (task === 'pdf-vector-start') {
+    const { createVectorPdfSession } = await import('../export/pdf/pdfWriter')
+    vectorPdf = await createVectorPdfSession({
+      title: data.title || 'Presentation',
+      metadata: data.metadata ?? null,
+      watermark: data.watermark ?? null,
+      watermarkLight: data.light ?? null,
+      watermarkDark: data.dark ?? null,
+      assetBaseUrl: data.assetBaseUrl,
+      preloadedFonts: data.preloadedFonts,
+    })
+    return null
+  }
+  if (task === 'pdf-vector-page') {
+    if (!vectorPdf) throw new Error('Vector PDF export has not started')
+    await vectorPdf.addPage(data.page)
+    return null
+  }
+  if (task === 'pdf-vector-raster-page') {
+    if (!vectorPdf) throw new Error('Vector PDF export has not started')
+    await vectorPdf.addRasterFallbackPage({
+      bytes: data.bytes,
+      format: data.format,
+      widthPt: data.width,
+      heightPt: data.height,
+      darkSurface: !!data.dark,
+    })
+    return null
+  }
+  if (task === 'pdf-vector-save') {
+    if (!vectorPdf) throw new Error('Vector PDF export has not started')
+    const session = vectorPdf
+    vectorPdf = undefined
+    const bytes = await session.save()
+    return new Uint8Array(bytes).buffer
+  }
   if (task === 'pdf-start') {
-    const { PDFDocument } = await import('pdf-lib')
+    const { PDFDocument } = await import('@cantoo/pdf-lib')
     pdf = await PDFDocument.create()
     pdf.setTitle(data.title || 'Presentation')
     pdf.setCreator('Fika')
@@ -76,7 +116,10 @@ async function run(task: string, data: any): Promise<any> {
   }
   if (task === 'pdf-save') {
     if (!pdf) throw new Error('PDF export has not started')
-    return new Uint8Array(await pdf.save()).buffer
+    const doc = pdf
+    pdf = undefined
+    marks = null
+    return new Uint8Array(await doc.save()).buffer
   }
   throw new Error(`Unknown export task: ${task}`)
 }

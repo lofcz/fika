@@ -63,41 +63,101 @@ export interface OmmlRunStyle {
   color?: string;
   /** Font size in points (`a:rPr sz` is hundredths of a point). */
   fontSizePt?: number;
+  /** Proofing language tag (e.g. `cs-CZ`, `en-US`). */
+  lang?: string;
+  /** Bold flag for DrawingML run properties. */
+  bold?: boolean;
+  /** Italic flag for DrawingML run properties. */
+  italic?: boolean;
 }
-const buildArPr = (style: OmmlRunStyle): string | null => {
-  const parts: string[] = [];
-  const attrs: string[] = ['dirty="0"'];
+
+const MATH_FONT_FACE = 'Cambria Math';
+const MATH_FONT_XML = `<a:latin typeface="${MATH_FONT_FACE}"/><a:ea typeface="${MATH_FONT_FACE}"/><a:cs typeface="${MATH_FONT_FACE}"/>`;
+const W_RPR_RE = /<w:rPr\b[^>]*\/>|<w:rPr\b[\s\S]*?<\/w:rPr>/g;
+const A_RPR_RE = /<a:rPr\b[^>]*\/>|<a:rPr\b[\s\S]*?<\/a:rPr>/;
+const M_RPR_RE = /<m:rPr\b[^>]*\/>|<m:rPr\b[\s\S]*?<\/m:rPr>/;
+const OMML_CONTAINER_PR_RE = /<(m:(?:fPr|radPr|sSupPr|sSubPr|sSubSupPr|dPr|naryPr|barPr|accPr|limLowPr|limUppPr|funcPr|mPr|eqArrPr|groupChrPr|borderBoxPr|boxPr))(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/\1>)/g;
+
+const escapeXmlAttr = (value: string): string => (
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+);
+
+const buildArPr = (style: OmmlRunStyle): string => {
+  const attrs: string[] = [];
+  if (style.lang) {
+    attrs.push(`lang="${escapeXmlAttr(style.lang)}"`);
+  }
   if (style.fontSizePt && Number.isFinite(style.fontSizePt) && style.fontSizePt > 0) {
     attrs.push(`sz="${Math.round(style.fontSizePt * 100)}"`);
   }
+  if (style.bold) attrs.push('b="1"');
+  if (style.italic) attrs.push('i="1"');
+  attrs.push('dirty="0"');
+
+  const parts: string[] = [];
   if (style.color) {
     const c = tinycolor(style.color);
     if (c.isValid()) {
       parts.push(`<a:solidFill><a:srgbClr val="${c.toHex().toUpperCase()}"/></a:solidFill>`);
     }
   }
-  if (!parts.length && attrs.length === 1) return null;
+  parts.push(MATH_FONT_XML);
   return `<a:rPr ${attrs.join(' ')}>${parts.join('')}</a:rPr>`;
 };
 
 /**
- * Stamp `a:rPr` (color / size) onto every `m:r` and `m:ctrlPr` in an OMML
- * fragment. pptxgenjs embeds OMML as opaque XML and does not propagate the
- * surrounding text-run `options.color`, so contrast-fixed (and user-styled)
- * equation colors must be written into the math markup itself.
+ * Stamp DrawingML `a:rPr` (Cambria Math typeface, font size, color, bold/italic,
+ * language) onto every `m:r` and `m:ctrlPr` in an OMML fragment, converting
+ * WordprocessingML `w:rPr` emitted by `mathml2omml-plus` into `a:rPr` and
+ * injecting `m:ctrlPr` into OMML container property tags that omit it so
+ * PowerPoint scales fraction bars, radicals, delimiters, and scripts cleanly.
  */
 export function applyOmmlRunStyle(omml: string, style: OmmlRunStyle): string {
-  const rPr = buildArPr(style);
-  if (!rPr || !omml) return omml;
+  if (!omml) return omml;
+  const ctrlRPr = buildArPr(style);
+
   const withRunPr = omml.replace(/<m:r(\s[^>]*)?>([\s\S]*?)<\/m:r>/g, (_full, attrs = '', body: string) => {
-    const next = /<a:rPr[\s/>]/.test(body) ? body.replace(/<a:rPr\b[^>]*\/>|<a:rPr\b[\s\S]*?<\/a:rPr>/, rPr) : /<m:rPr\b[\s\S]*?<\/m:rPr>/.test(body) ? body.replace(/<\/m:rPr>/, `</m:rPr>${rPr}`) : `${rPr}${body}`;
+    let wBold = false;
+    let wItalic = false;
+    const cleanedBody = body.replace(W_RPR_RE, wRpr => {
+      if (/<w:b\b(?![^>]*w:val=["'](?:0|false)["'])/i.test(wRpr)) wBold = true;
+      if (/<w:i\b(?![^>]*w:val=["'](?:0|false)["'])/i.test(wRpr)) wItalic = true;
+      return '';
+    });
+    const runRPr = (wBold && !style.bold) || (wItalic && !style.italic)
+      ? buildArPr({ ...style, bold: style.bold || wBold, italic: style.italic || wItalic })
+      : ctrlRPr;
+    let next: string;
+    if (A_RPR_RE.test(cleanedBody)) {
+      next = cleanedBody.replace(A_RPR_RE, runRPr);
+    } else if (M_RPR_RE.test(cleanedBody)) {
+      next = cleanedBody.replace(M_RPR_RE, match => `${match}${runRPr}`);
+    } else {
+      next = `${runRPr}${cleanedBody}`;
+    }
     return `<m:r${attrs}>${next}</m:r>`;
   });
 
-  return withRunPr.replace(/<m:ctrlPr(\s[^>]*)?\/>/g, `<m:ctrlPr$1>${rPr}</m:ctrlPr>`).replace(/<m:ctrlPr(\s[^>]*)?>([\s\S]*?)<\/m:ctrlPr>/g, (_full, attrs = '', body: string) => {
-    const next = /<a:rPr[\s/>]/.test(body) ? body.replace(/<a:rPr\b[^>]*\/>|<a:rPr\b[\s\S]*?<\/a:rPr>/, rPr) : `${rPr}${body}`;
-    return `<m:ctrlPr${attrs}>${next}</m:ctrlPr>`;
-  });
+  const withExistingCtrlPr = withRunPr
+    .replace(/<m:ctrlPr(\s[^>]*)?\/>/g, `<m:ctrlPr$1>${ctrlRPr}</m:ctrlPr>`)
+    .replace(/<m:ctrlPr(\s[^>]*)?>([\s\S]*?)<\/m:ctrlPr>/g, (_full, attrs = '', body: string) => {
+      const cleaned = body.replace(W_RPR_RE, '');
+      const next = A_RPR_RE.test(cleaned) ? cleaned.replace(A_RPR_RE, ctrlRPr) : `${ctrlRPr}${cleaned}`;
+      return `<m:ctrlPr${attrs}>${next}</m:ctrlPr>`;
+    });
+
+  const result = withExistingCtrlPr.replace(
+    OMML_CONTAINER_PR_RE,
+    (full, tag: string, attrs = '', body?: string) => {
+      if (body === undefined) {
+        return `<${tag}${attrs}><m:ctrlPr>${ctrlRPr}</m:ctrlPr></${tag}>`;
+      }
+      if (/<m:ctrlPr[\s/>]/.test(body)) return full;
+      return `<${tag}${attrs}>${body}<m:ctrlPr>${ctrlRPr}</m:ctrlPr></${tag}>`;
+    },
+  );
+
+  return validateOmmlFragment(result) ? omml : result;
 }
 
 /** Ensure MathLive is loaded so sync conversion can run during PPTX export. */

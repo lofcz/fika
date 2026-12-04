@@ -10,14 +10,22 @@ import { editorHtmlLooksEmpty, findElementInSlides, shouldWriteEditorHtml } from
 
 export { editorHtmlLooksEmpty, findElementInSlides, shouldWriteEditorHtml } from './commitPolicy'
 
-/** Exclude transient node-selection decorations from persisted rich text. */
+/** Exclude transient node-selection decorations and non-only-child trailing breaks from persisted rich text. */
 export function cleanEditorHtml(dom: HTMLElement): string {
-  if (!dom.querySelector('.ProseMirror-selectednode')) return dom.innerHTML
+  if (!dom.querySelector('.ProseMirror-selectednode, br.ProseMirror-trailingBreak')) return dom.innerHTML
   const clone = dom.cloneNode(true) as HTMLElement
   for (const node of clone.querySelectorAll('.ProseMirror-selectednode')) {
     node.classList.remove('ProseMirror-selectednode')
     if (!node.className) node.removeAttribute('class')
     node.removeAttribute('draggable')
+  }
+  for (const br of clone.querySelectorAll('br.ProseMirror-trailingBreak')) {
+    const parent = br.parentElement
+    if (!parent) continue
+    const hasOtherContent = Array.from(parent.childNodes).some(
+      child => child !== br && (child.nodeType !== Node.TEXT_NODE || (child.textContent ?? '').length > 0),
+    )
+    if (hasOtherContent) br.remove()
   }
   return clone.innerHTML
 }

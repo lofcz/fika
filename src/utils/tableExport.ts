@@ -38,7 +38,7 @@ export function richTableCellExportText(cell: TableCell, fallback: OmmlRunStyle,
       if (node.type.name === 'hard_break') { runs.push({ text: '', options: { ...options, breakLine: true } }); return }
       if (node.type.name === 'math') {
         const omml = tryLatexToOmmlSync(node.attrs.latex)
-        if (omml) options.omml = applyOmmlRunStyle(omml, { color: typeof options.color === 'string' ? options.color : fallback.color, fontSizePt: options.fontSize || fallback.fontSizePt })
+        if (omml) options.omml = applyOmmlRunStyle(omml, { color: typeof options.color === 'string' ? options.color : fallback.color, fontSizePt: options.fontSize || fallback.fontSizePt, lang: fallback.lang })
         runs.push({ text: omml ? '' : stripXmlIllegalChars(node.attrs.latex), options })
       }
       else runs.push({ text: stripXmlIllegalChars(node.text || ''), options })

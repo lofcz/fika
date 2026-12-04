@@ -19,6 +19,8 @@ import { applyOmmlRunStyle, prepareLatexToOmml, stripXmlIllegalChars, tryLatexTo
 import { collectEmbeddedFonts, preparePptxFontFamilies } from '@/utils/exportFonts';
 import { applyPptxLanguage } from '@/utils/exportLanguage';
 import { getFikaExportLanguage, pptxLanguageTag } from '@/configs/exportLanguage';
+import { pptxChartLocaleFormatCode } from '@/utils/chartLocale';
+import { textFitScaleForHtml } from '@/utils/textFit';
 import { svg2Base64 } from '@/utils/svg2Base64';
 import { renderMermaidForImage } from '@/utils/mermaid';
 import { codeElementPptxBox, codeElementToPptxText } from '@/utils/codePptxExport';
@@ -28,7 +30,6 @@ import { encrypt } from '@/utils/crypto';
 import { tryGetCleanRetainedPackage } from '@/utils/pptxSourcePackage';
 import { getPlaceholderBaselineHeight } from '@/utils/placeholderLayout';
 import { preferredInk, resolveChartLabelColor, resolveSlideSurfaceColors } from '@/utils/textContrast';
-import message from '@/utils/message';
 import { getLL } from '@/i18n/getLL';
 import { getFikaExportMediaResolver, type FikaExportMediaResolver } from '@/configs/exportMediaResolver';
 import { getFikaExportWatermark, type FikaExportWatermarkResolver, type FikaExportWatermark, type FikaWatermarkSurface } from '@/configs/exportWatermark';
@@ -64,10 +65,20 @@ async function resolveExportWatermark(resolver: FikaExportWatermarkResolver | nu
   return { watermark, onLight, onDark };
 }
 
+const message = {
+  error: (text: string) => {
+    if (typeof document === 'undefined') return;
+    void import('@/utils/message').then(m => m.default.error(text));
+  },
+  warning: (text: string) => {
+    if (typeof document === 'undefined') return;
+    void import('@/utils/message').then(m => m.default.warning(text));
+  },
+};
+
 /** 1×1 transparent PNG — used when a media URL cannot be inlined so pptxgenjs
  *  does not retry a cross-origin XHR (which surfaces as a CORS console error). */
 const EMPTY_IMAGE_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-import BaseShapeElement from '@/views/components/element/ShapeElement/BaseShapeElement';
 import { preparePptxSvgPreviews } from '@/utils/pptxSvgPreview';
 interface ExportImageConfig {
   quality: number
@@ -133,6 +144,419 @@ export interface PresentationExportOptions {
   /** Proofing language of the deck's text (BCP-47); `undefined` falls back to the mounted `exportLanguage`. */
   language?: string | null
 }
+const HTML_BLOCK_TAGS = new Set(['div', 'li', 'p']);
+const HTML_BLOCK_BOUNDARY_TAGS = new Set(['div', 'li', 'p', 'ul', 'ol', 'blockquote', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+const formatCssColor = (_color: string) => {
+  if (!_color) {
+    return {
+      alpha: 0,
+      color: '#000000'
+    };
+  }
+  const c = tinycolor(_color);
+  const alpha = c.getAlpha();
+  const color = alpha === 0 ? '#ffffff' : c.setAlpha(1).toHexString();
+  return {
+    alpha,
+    color
+  };
+};
+
+const decodeLatexAttrValue = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+export interface FormatHtmlForPptxOptions {
+  ratioPx2Pt: number;
+  defaultFontSize?: number;
+  color?: string;
+  fontSizePt?: number;
+  minFontSizePt?: number;
+  fontSizeScale?: number;
+  align?: pptxgen.HAlign;
+  listParaSpaceBeforePt?: number;
+  lang?: string;
+}
+
+/**
+ * Convert Fika rich-text HTML into pptxgenjs-plus text runs.
+ * - Skips inter-block whitespace text nodes (e.g. `\n` between `<ul>\n<li>` or `</p>\n<p>`)
+ *   while preserving legitimate inline spaces between sibling runs.
+ * - Ignores `br.ProseMirror-trailingBreak` (unless sole child of an intentionally blank block)
+ *   and trailing `<br>` at the end of a block; emits inline `<br>` as soft breaks (`softBreakBefore`).
+ * - Propagates inherited `font-size`, `color`, `text-align`, `minFontSizePt`, and `fontSizeScale`
+ *   into inline `span.fika-math` OMML runs so equations stay inline and match surrounding text size.
+ */
+export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions): pptxgen.TextProps[] {
+  const {
+    ratioPx2Pt,
+    defaultFontSize = 16,
+    color: fallbackColor,
+    fontSizePt: fallbackFontSizePt,
+    minFontSizePt,
+    fontSizeScale,
+    align: fallbackAlign,
+    listParaSpaceBeforePt,
+    lang,
+  } = opts;
+  const preparedHtml = typeof DOMParser !== 'undefined' ? typesetImportedTex(html) : html;
+  const ast = toAST(preparedHtml);
+  let bulletFlag = false;
+  let indent = 0;
+  let pendingSoftBreaks = 0;
+  let currentBlockStart = 0;
+  let currentBlockSawTrailingBreak = false;
+  const slices: pptxgen.TextProps[] = [];
+
+  const parseCssFontSizePt = (raw?: string): number | undefined => {
+    if (!raw) return undefined;
+    const n = parseFloat(raw);
+    if (!Number.isFinite(n) || n <= 0) return undefined;
+    return n * (/pt$/i.test(raw) ? 4 / 3 : 1) / ratioPx2Pt;
+  };
+
+  const hasScale = fontSizeScale !== undefined && Number.isFinite(fontSizeScale) && fontSizeScale > 0 && fontSizeScale < 1;
+  const resolveFontSizePt = (explicitPt?: number): number | undefined => {
+    if (explicitPt !== undefined) {
+      const scaled = hasScale ? explicitPt * fontSizeScale! : explicitPt;
+      return minFontSizePt ? Math.max(scaled, minFontSizePt) : scaled;
+    }
+    if (hasScale && fallbackFontSizePt !== undefined) {
+      const scaled = fallbackFontSizePt * fontSizeScale!;
+      return minFontSizePt ? Math.max(scaled, minFontSizePt) : scaled;
+    }
+    if (minFontSizePt) {
+      return Math.max(fallbackFontSizePt ?? 12, minFontSizePt);
+    }
+    return undefined;
+  };
+
+  const applyBulletAndIndent = (options: pptxgen.TextPropsOptions, styleObj: Record<string, string>, runFontSizePt?: number) => {
+    const listParaSpace = listParaSpaceBeforePt !== undefined ? listParaSpaceBeforePt : 0.1;
+    if (bulletFlag && styleObj['list-type'] === 'ol') {
+      options.bullet = {
+        type: 'number',
+        indent: (runFontSizePt || defaultFontSize) * 1.25
+      };
+      options.paraSpaceBefore = listParaSpace;
+      bulletFlag = false;
+    }
+    if (bulletFlag && styleObj['list-type'] === 'ul') {
+      options.bullet = {
+        indent: (runFontSizePt || defaultFontSize) * 1.25
+      };
+      options.paraSpaceBefore = listParaSpace;
+      bulletFlag = false;
+    }
+    if (indent) {
+      options.indentLevel = indent;
+      indent = 0;
+    }
+  };
+
+  const flushPendingSoftBreaks = (
+    targetOptions: pptxgen.TextPropsOptions,
+    align: pptxgen.HAlign | undefined,
+    fontSize: number | undefined,
+  ) => {
+    if (pendingSoftBreaks <= 0) return;
+    // pptxgenjs-plus emits `<a:br/>` for `softBreakBefore` only when `idx > 0`
+    // in the paragraph. If a `<br>` leads a block before any text run, anchor
+    // paragraph index 0 with an empty run sharing the same `align`.
+    if (slices.length === currentBlockStart) {
+      const anchorOpts: pptxgen.TextPropsOptions = {};
+      if (align) anchorOpts.align = align;
+      if (fontSize) anchorOpts.fontSize = fontSize;
+      slices.push({ text: '', options: anchorOpts });
+    }
+    for (let k = 1; k < pendingSoftBreaks; k++) {
+      const brOpts: pptxgen.TextPropsOptions = { softBreakBefore: true };
+      if (align) brOpts.align = align;
+      if (fontSize) brOpts.fontSize = fontSize;
+      slices.push({ text: '', options: brOpts });
+    }
+    targetOptions.softBreakBefore = true;
+    pendingSoftBreaks = 0;
+  };
+
+  const isBlockBoundarySibling = (node?: AST): boolean => {
+    if (!node) return false;
+    return 'tagName' in node && HTML_BLOCK_BOUNDARY_TAGS.has(node.tagName.toLowerCase());
+  };
+
+  const parse = (obj: AST[], baseStyleObj: Record<string, string> = {}, parentTag?: string) => {
+    for (let idx = 0; idx < obj.length; idx++) {
+      const item = obj[idx];
+      if (item.type === 'comment') continue;
+
+      const tagName = 'tagName' in item ? item.tagName.toLowerCase() : '';
+      const isBlockTag = !!tagName && HTML_BLOCK_TAGS.has(tagName);
+      if (isBlockTag && slices.length) {
+        const lastSlice = slices[slices.length - 1];
+        if (!lastSlice.options) lastSlice.options = {};
+        lastSlice.options.breakLine = true;
+      }
+
+      if (tagName === 'span' && 'attributes' in item) {
+        const classAttr = item.attributes.find(attr => attr.key === 'class');
+        const latexAttr = item.attributes.find(attr => attr.key === 'data-latex');
+        const classVal = classAttr?.value || '';
+        const isMath = classVal.split(/\s+/).includes(MATH_CLASS) || !!latexAttr?.value;
+        if (isMath) {
+          const latex = decodeLatexAttrValue(latexAttr?.value || '');
+          const omml = latex ? tryLatexToOmmlSync(latex) : null;
+          const options: pptxgen.TextPropsOptions = {};
+
+          const mathOwnStyle: Record<string, string> = {};
+          const mathStyleAttr = item.attributes.find(attr => attr.key === 'style');
+          if (mathStyleAttr?.value) {
+            for (const styleItem of mathStyleAttr.value.split(';')) {
+              const match = styleItem.match(/([^:]+):\s*(.+)/);
+              if (match) mathOwnStyle[match[1].trim()] = match[2].trim();
+            }
+          }
+          const mathAlign = (mathOwnStyle['text-align'] || baseStyleObj['text-align'] || fallbackAlign) as pptxgen.HAlign | undefined;
+          if (mathAlign) options.align = mathAlign;
+
+          const inheritedColor = mathOwnStyle.color || baseStyleObj.color;
+          const mathExplicitFontSizePt = parseCssFontSizePt(mathOwnStyle['font-size'] || baseStyleObj['font-size']);
+          const effectiveMathFontSizePt = resolveFontSizePt(mathExplicitFontSizePt ?? fallbackFontSizePt);
+          if (effectiveMathFontSizePt) options.fontSize = effectiveMathFontSizePt;
+
+          const mathColor = inheritedColor ? formatCssColor(inheritedColor).color : fallbackColor;
+          if (mathColor) options.color = mathColor;
+
+          applyBulletAndIndent(options, baseStyleObj, effectiveMathFontSizePt);
+          flushPendingSoftBreaks(options, mathAlign, effectiveMathFontSizePt);
+
+          if (omml) {
+            options.omml = applyOmmlRunStyle(omml, {
+              color: mathColor,
+              fontSizePt: effectiveMathFontSizePt,
+              lang,
+            });
+            slices.push({
+              text: '',
+              options
+            });
+          } else {
+            slices.push({
+              text: stripXmlIllegalChars(latex || ''),
+              options
+            });
+          }
+          continue;
+        }
+      }
+
+      const styleObj = {
+        ...baseStyleObj
+      };
+      const styleAttr = 'attributes' in item ? item.attributes.find(attr => attr.key === 'style') : null;
+      if (styleAttr && styleAttr.value) {
+        let hasGradient = false;
+        const styleArr = styleAttr.value.split(';');
+        for (const styleItem of styleArr) {
+          const match = styleItem.match(/([^:]+):\s*(.+)/);
+          if (match) {
+            const [key, value] = [match[1].trim(), match[2].trim()];
+            if (key && value) {
+              if (key === 'background' && value.includes('linear-gradient')) {
+                hasGradient = true;
+                const colorMatches = value.match(/#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|rgba?\([^)]+\)/g);
+                if (colorMatches && colorMatches.length > 0) {
+                  const colors = colorMatches.map(c => tinycolor(c));
+                  const avgColor = colors.reduce((acc, c) => {
+                    const rgb = c.toRgb();
+                    return {
+                      r: acc.r + rgb.r / colors.length,
+                      g: acc.g + rgb.g / colors.length,
+                      b: acc.b + rgb.b / colors.length
+                    };
+                  }, {
+                    r: 0,
+                    g: 0,
+                    b: 0
+                  });
+                  styleObj['color'] = tinycolor(avgColor).toHexString();
+                }
+              } else if (hasGradient && (key === 'background-clip' || key === '-webkit-background-clip' || key === 'color' && value === 'transparent')) {
+                continue;
+              } else styleObj[key] = value;
+            }
+          }
+        }
+      }
+
+      if ('tagName' in item) {
+        if (tagName === 'em' || tagName === 'i') {
+          styleObj['font-style'] = 'italic';
+        }
+        if (tagName === 'strong' || tagName === 'b') {
+          styleObj['font-weight'] = 'bold';
+        }
+        if (tagName === 'sup') {
+          styleObj['vertical-align'] = 'super';
+        }
+        if (tagName === 'sub') {
+          styleObj['vertical-align'] = 'sub';
+        }
+        if (tagName === 'a') {
+          const attr = item.attributes.find(attr => attr.key === 'href');
+          styleObj['href'] = attr?.value || '';
+        }
+        if (tagName === 'ul') {
+          styleObj['list-type'] = 'ul';
+        }
+        if (tagName === 'ol') {
+          styleObj['list-type'] = 'ol';
+        }
+        if (tagName === 'li') {
+          bulletFlag = true;
+        }
+        if (tagName === 'p') {
+          const dataIndentAttr = item.attributes.find(attr => attr.key === 'data-indent');
+          if (dataIndentAttr && dataIndentAttr.value) indent = +dataIndentAttr.value;
+        }
+      }
+
+      if (tagName === 'br' && 'attributes' in item) {
+        const classAttr = item.attributes.find(attr => attr.key === 'class');
+        const isTrailingBreak = (classAttr?.value || '').split(/\s+/).includes('ProseMirror-trailingBreak');
+        if (isTrailingBreak) {
+          currentBlockSawTrailingBreak = true;
+        } else {
+          pendingSoftBreaks++;
+        }
+      } else if ('content' in item) {
+        const raw = item.content;
+        const isRawWhitespaceOnly = /^[ \t\r\n]*$/.test(raw);
+        if (isRawWhitespaceOnly) {
+          if (
+            parentTag === 'ul'
+            || parentTag === 'ol'
+            || raw.includes('\n')
+            || raw.includes('\r')
+            || isBlockBoundarySibling(obj[idx - 1])
+            || isBlockBoundarySibling(obj[idx + 1])
+          ) {
+            continue;
+          }
+        }
+        const text = raw
+          .replace(/&nbsp;/g, ' ')
+          .replace(/&gt;/g, '>')
+          .replace(/&lt;/g, '<')
+          .replace(/&amp;/g, '&')
+          .replace(/\r?\n/g, '');
+        if (!text) continue;
+
+        const options: pptxgen.TextPropsOptions = {};
+        const explicitFontSizePt = parseCssFontSizePt(styleObj['font-size']);
+        const resolvedFontSizePt = resolveFontSizePt(explicitFontSizePt);
+        if (resolvedFontSizePt !== undefined) {
+          options.fontSize = resolvedFontSizePt;
+        }
+        if (styleObj['color']) {
+          options.color = formatCssColor(styleObj['color']).color;
+        }
+        if (styleObj['background-color']) {
+          options.highlight = formatCssColor(styleObj['background-color']).color;
+        }
+        if (styleObj['text-decoration-line']) {
+          if (styleObj['text-decoration-line'].indexOf('underline') !== -1) {
+            options.underline = {
+              color: options.color || '#000000',
+              style: 'sng'
+            };
+          }
+          if (styleObj['text-decoration-line'].indexOf('line-through') !== -1) {
+            options.strike = 'sngStrike';
+          }
+        }
+        if (styleObj['text-decoration']) {
+          if (styleObj['text-decoration'].indexOf('underline') !== -1) {
+            options.underline = {
+              color: options.color || '#000000',
+              style: 'sng'
+            };
+          }
+          if (styleObj['text-decoration'].indexOf('line-through') !== -1) {
+            options.strike = 'sngStrike';
+          }
+        }
+        if (styleObj['vertical-align']) {
+          if (styleObj['vertical-align'] === 'super') options.superscript = true;
+          if (styleObj['vertical-align'] === 'sub') options.subscript = true;
+        }
+        const textAlign = (styleObj['text-align'] || fallbackAlign) as pptxgen.HAlign | undefined;
+        if (textAlign) options.align = textAlign;
+        if (styleObj['font-weight']) {
+          const w = Number(styleObj['font-weight']);
+          options.bold = styleObj['font-weight'] === 'bold' || (Number.isFinite(w) && w >= 600);
+        }
+        if (styleObj['font-style']) options.italic = styleObj['font-style'] === 'italic';
+        if (styleObj['font-family']) options.fontFace = styleObj['font-family'];
+        if (styleObj['href']) options.hyperlink = {
+          url: styleObj['href']
+        };
+
+        applyBulletAndIndent(options, styleObj, options.fontSize);
+        flushPendingSoftBreaks(options, textAlign, options.fontSize);
+
+        slices.push({
+          text,
+          options
+        });
+      } else if ('children' in item) {
+        if (isBlockTag) {
+          const prevBlockStart = currentBlockStart;
+          const prevSawTrailingBreak = currentBlockSawTrailingBreak;
+          currentBlockStart = slices.length;
+          currentBlockSawTrailingBreak = false;
+          pendingSoftBreaks = 0;
+
+          parse(item.children, styleObj, tagName);
+
+          const blockAlign = (styleObj['text-align'] || fallbackAlign) as pptxgen.HAlign | undefined;
+          const blockFontSize = resolveFontSizePt(parseCssFontSizePt(styleObj['font-size']));
+          if (slices.length === currentBlockStart) {
+            // Intentionally blank paragraph (e.g. `<p><br class="ProseMirror-trailingBreak"></p>` or `<p><br></p>`)
+            if (currentBlockSawTrailingBreak || pendingSoftBreaks > 0) {
+              const blankOpts: pptxgen.TextPropsOptions = {};
+              if (blockAlign) blankOpts.align = blockAlign;
+              if (blockFontSize !== undefined) blankOpts.fontSize = blockFontSize;
+              applyBulletAndIndent(blankOpts, styleObj, blockFontSize);
+              slices.push({ text: '', options: blankOpts });
+              for (let k = 1; k < pendingSoftBreaks; k++) {
+                const brOpts: pptxgen.TextPropsOptions = { softBreakBefore: true };
+                if (blockAlign) brOpts.align = blockAlign;
+                if (blockFontSize !== undefined) brOpts.fontSize = blockFontSize;
+                slices.push({ text: '', options: brOpts });
+              }
+            }
+          } else if (pendingSoftBreaks > 1) {
+            // HTML ignores a single trailing `<br>` at the end of a block; preserve any additional ones.
+            for (let k = 1; k < pendingSoftBreaks; k++) {
+              const brOpts: pptxgen.TextPropsOptions = { softBreakBefore: true };
+              if (blockAlign) brOpts.align = blockAlign;
+              if (blockFontSize !== undefined) brOpts.fontSize = blockFontSize;
+              slices.push({ text: '', options: brOpts });
+            }
+          }
+          pendingSoftBreaks = 0;
+          currentBlockStart = prevBlockStart;
+          currentBlockSawTrailingBreak = prevSawTrailingBreak;
+        } else {
+          parse(item.children, styleObj, tagName);
+        }
+      }
+    }
+  };
+
+  parse(ast);
+  return slices;
+}
+
 export function createPresentationExporter(
   { slides, theme, viewportRatio, title, viewportSize, viewportWidthInches }: PresentationExportState,
   options: PresentationExportOptions = {},
@@ -310,22 +734,22 @@ export function createPresentationExporter(
     saveAs(blob, `${title}.json`);
   };
 
-  const formatColor = (_color: string) => {
-    if (!_color) {
-      return {
-        alpha: 0,
-        color: '#000000'
-      };
-    }
-    const c = tinycolor(_color);
-    const alpha = c.getAlpha();
-    const color = alpha === 0 ? '#ffffff' : c.setAlpha(1).toHexString();
-    return {
-      alpha,
-      color
-    };
-  };
+  const formatColor = formatCssColor;
   type FormatColor = ReturnType<typeof formatColor>;
+
+  /**
+   * Convert Fika `[top, right, bottom, left]` inset in px to pptxgenjs-plus
+   * `[top, right, bottom, left]` margin in points, guarding against
+   * pptxgenjs-plus `marginToEmu` interpreting `0 < n < 1` as inches (1" = 72pt).
+   */
+  const insetToPptxMargin = (inset: [number, number, number, number]): [number, number, number, number] => (
+    inset.map(px => {
+      const pt = px / ratioPx2Pt;
+      if (!(pt > 0)) return 0;
+      if (pt < 1) return pt >= 0.5 ? 1 : 0;
+      return pt;
+    }) as [number, number, number, number]
+  );
 
   const gradientToPptxFill = (gradient: Gradient): pptxgen.ShapeFillProps | null => {
     if (gradient.type !== 'linear' || gradient.colors.length < 2) return null;
@@ -703,243 +1127,24 @@ export function createPresentationExporter(
     return text.trim().length === 0;
   };
 
-  const decodeLatexAttr = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const formatHTML = (html: string, fallback?: {
     color?: string;
     fontSizePt?: number;
     minFontSizePt?: number;
-  }) => {
-    const ast = toAST(typesetImportedTex(html));
-    let bulletFlag = false;
-    let indent = 0;
-    const slices: pptxgen.TextProps[] = [];
-    const parse = (obj: AST[], baseStyleObj: Record<string, string> = {}) => {
-      for (const item of obj) {
-        const isBlockTag = 'tagName' in item && ['div', 'li', 'p'].includes(item.tagName);
-        if (isBlockTag && slices.length) {
-          const lastSlice = slices[slices.length - 1];
-          if (!lastSlice.options) lastSlice.options = {};
-          lastSlice.options.breakLine = true;
-        }
-
-        if ('tagName' in item && item.tagName === 'span' && 'attributes' in item) {
-          const classAttr = item.attributes.find(attr => attr.key === 'class');
-          const latexAttr = item.attributes.find(attr => attr.key === 'data-latex');
-          const classVal = classAttr?.value || '';
-          const isMath = classVal.split(/\s+/).includes(MATH_CLASS) || !!latexAttr?.value;
-          if (isMath) {
-            const latex = decodeLatexAttr(latexAttr?.value || '');
-            let omml = latex ? tryLatexToOmmlSync(latex) : null;
-            const options: pptxgen.TextPropsOptions = {};
-            if (bulletFlag && baseStyleObj['list-type'] === 'ol') {
-              options.bullet = {
-                type: 'number',
-                indent: defaultFontSize * 1.25
-              };
-              options.paraSpaceBefore = 0.1;
-              bulletFlag = false;
-            }
-            if (bulletFlag && baseStyleObj['list-type'] === 'ul') {
-              options.bullet = {
-                indent: defaultFontSize * 1.25
-              };
-              options.paraSpaceBefore = 0.1;
-              bulletFlag = false;
-            }
-            if (indent) {
-              options.indentLevel = indent;
-              indent = 0;
-            }
-
-            const mathOwnStyle: Record<string, string> = {};
-            const mathStyleAttr = item.attributes.find(attr => attr.key === 'style');
-            if (mathStyleAttr?.value) {
-              for (const styleItem of mathStyleAttr.value.split(';')) {
-                const match = styleItem.match(/([^:]+):\s*(.+)/);
-                if (match) mathOwnStyle[match[1].trim()] = match[2].trim();
-              }
-            }
-            const inheritedColor = mathOwnStyle.color || baseStyleObj.color;
-            const explicitFontSize = mathOwnStyle['font-size'] ? parseFloat(mathOwnStyle['font-size']) * (/pt$/i.test(mathOwnStyle['font-size']) ? 4 / 3 : 1) / ratioPx2Pt : undefined;
-            if (explicitFontSize) options.fontSize = explicitFontSize;
-            const mathColor = inheritedColor ? formatColor(inheritedColor).color : fallback?.color;
-            if (mathColor) options.color = mathColor;
-            if (omml) {
-              options.omml = applyOmmlRunStyle(omml, {
-                color: mathColor,
-                fontSizePt: explicitFontSize
-              });
-              slices.push({
-                text: '',
-                options
-              });
-            } else {
-              slices.push({
-                text: stripXmlIllegalChars(latex || ''),
-                options
-              });
-            }
-            continue;
-          }
-        }
-        const styleObj = {
-          ...baseStyleObj
-        };
-        const styleAttr = 'attributes' in item ? item.attributes.find(attr => attr.key === 'style') : null;
-        if (styleAttr && styleAttr.value) {
-          let hasGradient = false;
-          const styleArr = styleAttr.value.split(';');
-          for (const styleItem of styleArr) {
-            const match = styleItem.match(/([^:]+):\s*(.+)/);
-            if (match) {
-              const [key, value] = [match[1].trim(), match[2].trim()];
-              if (key && value) {
-                if (key === 'background' && value.includes('linear-gradient')) {
-                  hasGradient = true;
-                  const colorMatches = value.match(/#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|rgba?\([^)]+\)/g);
-                  if (colorMatches && colorMatches.length > 0) {
-                    const colors = colorMatches.map(c => tinycolor(c));
-                    const avgColor = colors.reduce((acc, c) => {
-                      const rgb = c.toRgb();
-                      return {
-                        r: acc.r + rgb.r / colors.length,
-                        g: acc.g + rgb.g / colors.length,
-                        b: acc.b + rgb.b / colors.length
-                      };
-                    }, {
-                      r: 0,
-                      g: 0,
-                      b: 0
-                    });
-                    styleObj['color'] = tinycolor(avgColor).toHexString();
-                  }
-                } else if (hasGradient && (key === 'background-clip' || key === '-webkit-background-clip' || key === 'color' && value === 'transparent')) {
-                  continue;
-                } else styleObj[key] = value;
-              }
-            }
-          }
-        }
-        if ('tagName' in item) {
-          if (item.tagName === 'em') {
-            styleObj['font-style'] = 'italic';
-          }
-          if (item.tagName === 'strong') {
-            styleObj['font-weight'] = 'bold';
-          }
-          if (item.tagName === 'sup') {
-            styleObj['vertical-align'] = 'super';
-          }
-          if (item.tagName === 'sub') {
-            styleObj['vertical-align'] = 'sub';
-          }
-          if (item.tagName === 'a') {
-            const attr = item.attributes.find(attr => attr.key === 'href');
-            styleObj['href'] = attr?.value || '';
-          }
-          if (item.tagName === 'ul') {
-            styleObj['list-type'] = 'ul';
-          }
-          if (item.tagName === 'ol') {
-            styleObj['list-type'] = 'ol';
-          }
-          if (item.tagName === 'li') {
-            bulletFlag = true;
-          }
-          if (item.tagName === 'p') {
-            if ('attributes' in item) {
-              const dataIndentAttr = item.attributes.find(attr => attr.key === 'data-indent');
-              if (dataIndentAttr && dataIndentAttr.value) indent = +dataIndentAttr.value;
-            }
-          }
-        }
-        if ('tagName' in item && item.tagName === 'br') {
-          slices.push({
-            text: '',
-            options: {
-              breakLine: true
-            }
-          });
-        } else if ('content' in item) {
-          const text = item.content.replace(/&nbsp;/g, ' ').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&').replace(/\n/g, '');
-          const options: pptxgen.TextPropsOptions = {};
-          if (styleObj['font-size']) {
-            options.fontSize = parseFloat(styleObj['font-size']) * (/pt$/i.test(styleObj['font-size']) ? 4 / 3 : 1) / ratioPx2Pt;
-          }
-          if (styleObj['color']) {
-            options.color = formatColor(styleObj['color']).color;
-          }
-          if (styleObj['background-color']) {
-            options.highlight = formatColor(styleObj['background-color']).color;
-          }
-          if (styleObj['text-decoration-line']) {
-            if (styleObj['text-decoration-line'].indexOf('underline') !== -1) {
-              options.underline = {
-                color: options.color || '#000000',
-                style: 'sng'
-              };
-            }
-            if (styleObj['text-decoration-line'].indexOf('line-through') !== -1) {
-              options.strike = 'sngStrike';
-            }
-          }
-          if (styleObj['text-decoration']) {
-            if (styleObj['text-decoration'].indexOf('underline') !== -1) {
-              options.underline = {
-                color: options.color || '#000000',
-                style: 'sng'
-              };
-            }
-            if (styleObj['text-decoration'].indexOf('line-through') !== -1) {
-              options.strike = 'sngStrike';
-            }
-          }
-          if (styleObj['vertical-align']) {
-            if (styleObj['vertical-align'] === 'super') options.superscript = true;
-            if (styleObj['vertical-align'] === 'sub') options.subscript = true;
-          }
-          if (styleObj['text-align']) options.align = styleObj['text-align'] as pptxgen.HAlign;
-          if (styleObj['font-weight']) options.bold = styleObj['font-weight'] === 'bold';
-          if (styleObj['font-style']) options.italic = styleObj['font-style'] === 'italic';
-          if (styleObj['font-family']) options.fontFace = styleObj['font-family'];
-          if (styleObj['href']) options.hyperlink = {
-            url: styleObj['href']
-          };
-          if (bulletFlag && styleObj['list-type'] === 'ol') {
-            options.bullet = {
-              type: 'number',
-              indent: (options.fontSize || defaultFontSize) * 1.25
-            };
-            options.paraSpaceBefore = 0.1;
-            bulletFlag = false;
-          }
-          if (bulletFlag && styleObj['list-type'] === 'ul') {
-            options.bullet = {
-              indent: (options.fontSize || defaultFontSize) * 1.25
-            };
-            options.paraSpaceBefore = 0.1;
-            bulletFlag = false;
-          }
-          if (indent) {
-            options.indentLevel = indent;
-            indent = 0;
-          }
-          slices.push({
-            text,
-            options
-          });
-        } else if ('children' in item) parse(item.children, styleObj);
-      }
-    };
-    parse(ast);
-    if (fallback?.minFontSizePt) {
-      for (const run of slices) {
-        run.options ??= {};
-        run.options.fontSize = Math.max(run.options.fontSize ?? fallback.fontSizePt ?? 12, fallback.minFontSizePt);
-      }
-    }
-    return slices;
-  };
+    fontSizeScale?: number;
+    align?: pptxgen.HAlign;
+    listParaSpaceBeforePt?: number;
+  }) => formatHtmlForPptx(html, {
+    ratioPx2Pt,
+    defaultFontSize,
+    color: fallback?.color,
+    fontSizePt: fallback?.fontSizePt,
+    minFontSizePt: fallback?.minFontSizePt,
+    fontSizeScale: fallback?.fontSizeScale,
+    align: fallback?.align,
+    listParaSpaceBeforePt: fallback?.listParaSpaceBeforePt,
+    lang: language || undefined,
+  });
   type Points = Array<{
     x: number;
     y: number;
@@ -1523,7 +1728,7 @@ export function createPresentationExporter(
                     h: boxHeight / ratioPx2Inch,
                     valign: el.vAlign || 'top',
                     align: el.placeholderAlign || (type === 'title' ? 'center' : 'left'),
-                    margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt) as [number, number, number, number],
+                    margin: insetToPptxMargin(inset),
                     fontFace: el.defaultFontName || pptxDefaultFontFace(),
                     fontSize: fontSizePx / ratioPx2Pt
                   },
@@ -1633,23 +1838,42 @@ export function createPresentationExporter(
               const inset = el.inset || [10, 10, 10, 10];
               const baseFontSizePx = Math.max(el.placeholderFontSize ?? defaultFontSize, el.minFontSize ?? 0);
               const baseFontSizePt = baseFontSizePx / ratioPx2Pt;
+              const minFontSizePt = el.minFontSize ? el.minFontSize / ratioPx2Pt : undefined;
+              const fitScale = el.fixedHeight && !el.vertical
+                ? textFitScaleForHtml(el.content, {
+                    innerWidth: Math.max(1, el.width - inset[1] - inset[3]),
+                    innerHeight: Math.max(1, el.height - inset[0] - inset[2]),
+                    defaultFontFamily: el.defaultFontName || pptxDefaultFontFace(),
+                    defaultSize: baseFontSizePx,
+                    lineHeight: el.lineHeight ?? 1.5,
+                    letterSpacing: el.wordSpace || 0,
+                    blockSpace: el.paragraphSpace === undefined ? 5 : el.paragraphSpace,
+                    minFontSize: el.minFontSize,
+                  })
+                : 1;
+              const scaledBaseFontSizePt = fitScale < 1
+                ? (minFontSizePt ? Math.max(baseFontSizePt * fitScale, minFontSizePt) : baseFontSizePt * fitScale)
+                : baseFontSizePt;
               const defaultColorFmt = el.defaultColor ? formatColor(el.defaultColor) : undefined;
               const defaultColor = defaultColorFmt ? defaultColorFmt.color : undefined;
               const textProps = formatHTML(el.content, {
                 color: defaultColor,
                 fontSizePt: baseFontSizePt,
-                minFontSizePt: el.minFontSize ? el.minFontSize / ratioPx2Pt : undefined,
+                minFontSizePt,
+                fontSizeScale: fitScale < 1 ? fitScale : undefined,
+                align: el.placeholderAlign,
+                listParaSpaceBeforePt: el.paragraphSpace !== undefined ? el.paragraphSpace / ratioPx2Pt : undefined,
               });
               const options: pptxgen.TextPropsOptions = {
                 x: el.left / ratioPx2Inch,
                 y: el.top / ratioPx2Inch,
                 w: el.width / ratioPx2Inch,
                 h: el.height / ratioPx2Inch,
-                fontSize: baseFontSizePt,
+                fontSize: scaledBaseFontSizePt,
                 fontFace: pptxDefaultFontFace(),
                 color: '#000000',
                 valign: el.vAlign || 'top',
-                margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt) as [number, number, number, number],
+                margin: insetToPptxMargin(inset),
                 paraSpaceBefore: 5 / ratioPx2Pt,
                 lineSpacingMultiple: 1.5 / 1.25
               };
@@ -1675,7 +1899,10 @@ export function createPresentationExporter(
               if (el.opacity !== undefined) options.transparency = (1 - el.opacity) * 100;
               if (el.paragraphSpace !== undefined) options.paraSpaceBefore = el.paragraphSpace / ratioPx2Pt;
               if (el.vertical) options.vert = 'eaVert';
-              if (el.fixedHeight) options.vertOverflow = 'clip';
+              if (el.fixedHeight) {
+                options.vertOverflow = 'clip';
+                options.fit = 'shrink';
+              }
               if (phName) options.placeholder = phName;
               if (!el.fixedHeight && !phName && !el.placeholder) options.fit = 'resize';
               applyObjectMeta(options as Record<string, unknown>, el, hiddenIds, true);
@@ -1750,10 +1977,11 @@ export function createPresentationExporter(
             } else if (el.type === 'shape') {
               if (el.special) {
                 const container = document.createElement('div');
-                const [{ createElement }, { createRoot }, { flushSync }] = await Promise.all([
+                const [{ createElement }, { createRoot }, { flushSync }, { default: BaseShapeElement }] = await Promise.all([
                   import('react'),
                   import('react-dom/client'),
                   import('react-dom'),
+                  import('@/views/components/element/ShapeElement/BaseShapeElement'),
                 ]);
                 const root = createRoot(container);
                 flushSync(() => {
@@ -1828,29 +2056,53 @@ export function createPresentationExporter(
               }
               if (el.text) {
                 const inset = el.text.inset || [10, 10, 10, 10];
-                const shapeFontSizePt = Math.max(defaultFontSize, el.text.minFontSize ?? 0) / ratioPx2Pt;
+                const shapeBaseFontSizePx = Math.max(defaultFontSize, el.text.minFontSize ?? 0);
+                const shapeFontSizePt = shapeBaseFontSizePx / ratioPx2Pt;
+                const shapeMinFontSizePt = el.text.minFontSize ? el.text.minFontSize / ratioPx2Pt : undefined;
+                const shapeFitScale = el.text.fixedHeight
+                  ? textFitScaleForHtml(el.text.content, {
+                      innerWidth: Math.max(1, el.width - inset[1] - inset[3]),
+                      innerHeight: Math.max(1, el.height - inset[0] - inset[2]),
+                      defaultFontFamily: el.text.defaultFontName || pptxDefaultFontFace(),
+                      defaultSize: shapeBaseFontSizePx,
+                      lineHeight: el.text.lineHeight ?? 1.5,
+                      letterSpacing: el.text.wordSpace || 0,
+                      blockSpace: el.text.paragraphSpace === undefined ? 5 : el.text.paragraphSpace,
+                      minFontSize: el.text.minFontSize,
+                    })
+                  : 1;
+                const scaledShapeFontSizePt = shapeFitScale < 1
+                  ? (shapeMinFontSizePt ? Math.max(shapeFontSizePt * shapeFitScale, shapeMinFontSizePt) : shapeFontSizePt * shapeFitScale)
+                  : shapeFontSizePt;
                 const shapeDefaultColor = el.text.defaultColor ? formatColor(el.text.defaultColor).color : undefined;
                 const textProps = formatHTML(el.text.content, {
                   color: shapeDefaultColor,
                   fontSizePt: shapeFontSizePt,
-                  minFontSizePt: el.text.minFontSize ? el.text.minFontSize / ratioPx2Pt : undefined,
+                  minFontSizePt: shapeMinFontSizePt,
+                  fontSizeScale: shapeFitScale < 1 ? shapeFitScale : undefined,
+                  listParaSpaceBeforePt: el.text.paragraphSpace !== undefined ? el.text.paragraphSpace / ratioPx2Pt : undefined,
                 });
                 const options: pptxgen.TextPropsOptions = {
                   x: el.left / ratioPx2Inch,
                   y: el.top / ratioPx2Inch,
                   w: el.width / ratioPx2Inch,
                   h: el.height / ratioPx2Inch,
-                  fontSize: shapeFontSizePt,
+                  fontSize: scaledShapeFontSizePt,
                   fontFace: pptxDefaultFontFace(),
                   color: '#000000',
-                  paraSpaceBefore: 5 / ratioPx2Pt,
-                  margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt) as [number, number, number, number],
+                  paraSpaceBefore: (el.text.paragraphSpace === undefined ? 5 : el.text.paragraphSpace) / ratioPx2Pt,
+                  lineSpacingMultiple: (el.text.lineHeight ?? 1.5) / 1.25,
+                  margin: insetToPptxMargin(inset),
                   valign: el.text.align
                 };
                 if (el.rotate) options.rotate = el.rotate;
+                if (el.text.wordSpace) options.charSpacing = el.text.wordSpace / ratioPx2Pt;
                 if (shapeDefaultColor) options.color = shapeDefaultColor;
                 if (el.text.defaultFontName) options.fontFace = el.text.defaultFontName;
-                if (el.text.fixedHeight) options.vertOverflow = 'clip';
+                if (el.text.fixedHeight) {
+                  options.vertOverflow = 'clip';
+                  options.fit = 'shrink';
+                }
                 pptxSlide.addText(textProps, options);
               }
             } else if (el.type === 'line') {
@@ -1921,6 +2173,14 @@ export function createPresentationExporter(
               const fontSize = (el.options?.fontSize ?? 14) / ratioPx2Pt;
               options.catAxisLabelFontSize = fontSize;
               options.valAxisLabelFontSize = fontSize;
+              const chartLocaleFmt = pptxChartLocaleFormatCode(language);
+              const hasDecimalValues = el.data.series.some(series => series.some(v => typeof v === 'number' && Number.isFinite(v) && !Number.isInteger(v)));
+              if (chartLocaleFmt) {
+                options.valAxisLabelFormatCode = chartLocaleFmt;
+                options.dataLabelFormatCode = chartLocaleFmt;
+              } else if (hasDecimalValues) {
+                options.dataLabelFormatCode = 'General';
+              }
               if (el.fill || el.outline) {
                 const plotArea: pptxgen.IChartPropsFillLine = {};
                 if (el.fill) {
@@ -2031,9 +2291,12 @@ export function createPresentationExporter(
                   }
                   if (cell.style?.color) cellOptions.color = formatColor(cell.style.color).color;
                   if (!hiddenCells.includes(`${i}_${j}`)) {
+                    const cellMathStyle = { color: cellOptions.color as string | undefined, fontSizePt: cellOptions.fontSize, lang: language || undefined };
                     const text = cell.textFormat === 'html'
-                      ? richTableCellExportText(cell, { color: cellOptions.color as string | undefined, fontSizePt: cellOptions.fontSize }, ratioPx2Pt)
-                      : tableCellExportText(cell.text, { color: cellOptions.color as string | undefined, fontSizePt: cellOptions.fontSize });
+                      ? (typeof document !== 'undefined'
+                          ? richTableCellExportText(cell, cellMathStyle, ratioPx2Pt)
+                          : formatHTML(cell.text, { color: cellMathStyle.color, fontSizePt: cellMathStyle.fontSizePt, align: cellOptions.align }))
+                      : tableCellExportText(cell.text, cellMathStyle);
                     _row.push({
                       // Resolve inheritance before handing runs to the writer: an omitted
                       // alignment next to an inherited one must not create a new paragraph.
@@ -2064,11 +2327,21 @@ export function createPresentationExporter(
               pptxSlide.addTable(tableData, options);
             } else if (el.type === 'latex') {
               const color = formatColor(el.color || '#000000').color;
-              const fontSizePt = LATEX_ELEMENT_FONT_SIZE * latexPaintScale(el) / ratioPx2Pt;
+              const [naturalW, naturalH] = el.viewBox || [0, 0];
+              let paintScale = latexPaintScale(el);
+              if (naturalW > 0 && naturalH > 0 && el.width > 0 && el.height > 0) {
+                const scaleW = el.width / naturalW;
+                const scaleH = el.height / naturalH;
+                if (scaleW < scaleH) {
+                  paintScale = Math.min(scaleH, Math.sqrt(scaleW * scaleH));
+                }
+              }
+              const fontSizePt = LATEX_ELEMENT_FONT_SIZE * paintScale / ratioPx2Pt;
               const ommlRaw = tryLatexToOmmlSync(el.latex);
               const omml = ommlRaw ? applyOmmlRunStyle(ommlRaw, {
                 color,
-                fontSizePt
+                fontSizePt,
+                lang: language || undefined,
               }) : null;
               const options: pptxgen.TextPropsOptions = {
                 x: el.left / ratioPx2Inch,
@@ -2077,6 +2350,8 @@ export function createPresentationExporter(
                 h: el.height / ratioPx2Inch,
                 fontSize: fontSizePt,
                 color,
+                margin: 0,
+                fit: 'shrink',
                 valign: 'middle',
                 align: 'center'
               };

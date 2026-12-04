@@ -13,6 +13,8 @@ declare global {
 const DEFAULT_LOCALE: Locales = 'en'
 
 function detectInitialLocale(): Locales {
+  if (typeof window === 'undefined') return DEFAULT_LOCALE
+
   const urlLocale = new URLSearchParams(window.location.search).get('locale')
   if (urlLocale && isLocale(urlLocale)) return urlLocale
 

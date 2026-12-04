@@ -701,7 +701,7 @@ const getKatexFontFaces = (fonts: FontFaceSet): FontFace[] => (
  * Never resolves as "ready" while KaTeX `@font-face` rules are still unloaded,
  * and retries cleanly if the embed stylesheet arrives after initial boot.
  */
-const ensureMathFontsLoaded = (): Promise<void> => {
+export const ensureMathFontsLoaded = (): Promise<void> => {
   if (mathFontsPromise) return mathFontsPromise
   const fonts = typeof document !== 'undefined' ? document.fonts : undefined
   if (!fonts) return Promise.resolve()
@@ -873,6 +873,8 @@ export const getLatexRaster = (
       'display:inline-block',
       'width:max-content',
       'max-width:none',
+      'height:auto',
+      'min-height:0',
       'flex-shrink:0',
       'white-space:nowrap',
       'line-height:normal',
@@ -900,10 +902,16 @@ export const getLatexRaster = (
         return null
       }
       const fit = Math.min(boxW / naturalWidth, boxH / naturalHeight)
-      host.style.fontSize = `${LATEX_ELEMENT_FONT_SIZE * fit}px`
+      const scaledSize = LATEX_ELEMENT_FONT_SIZE * fit
+      host.style.fontSize = `${scaledSize}px`
       void host.offsetWidth
-      const width = Math.max(1, Math.ceil(host.offsetWidth))
-      const height = Math.max(1, Math.ceil(host.offsetHeight))
+      const hostRect = host.getBoundingClientRect()
+      const childRect = host.firstElementChild?.getBoundingClientRect?.()
+      const rawW = Math.ceil(Math.max(host.offsetWidth || 0, host.scrollWidth || 0, hostRect.width || 0, childRect?.width || 0))
+      const rawH = Math.ceil(Math.max(host.offsetHeight || 0, host.scrollHeight || 0, hostRect.height || 0, childRect?.height || 0))
+      const padX = Math.max(4, Math.ceil(scaledSize * 0.15), /\\text/.test(element.latex) ? Math.ceil(rawW * 0.12) : 0)
+      const width = Math.max(1, rawW + padX)
+      const height = Math.max(1, rawH + 2)
       const dpr = width * height * 4 <= LATEX_RASTER_HIDPI_BUDGET ? 2 : 1
       const direct = await captureMathHostDirectSvg(host, width, height, dpr)
       if (direct && canvasHasInk(direct)) {
@@ -966,6 +974,8 @@ export const getInlineMathRaster = (
       'display:inline-block',
       'width:max-content',
       'max-width:none',
+      'height:auto',
+      'min-height:0',
       'flex-shrink:0',
       'white-space:nowrap',
       'line-height:normal',

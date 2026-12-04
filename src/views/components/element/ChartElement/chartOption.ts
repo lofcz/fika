@@ -3,6 +3,7 @@ import type { BarSeriesOption, LineSeriesOption, PieSeriesOption, ScatterSeriesO
 import type { GridComponentOption, LegendComponentOption, RadarComponentOption } from 'echarts/components';
 import tinycolor from 'tinycolor2';
 import type { ChartData, ChartType } from '@/types/slides';
+import { formatChartNumber, resolveChartLocale, usesDecimalComma } from '@/utils/chartLocale';
 type EChartOption = ComposeOption<BarSeriesOption | LineSeriesOption | PieSeriesOption | ScatterSeriesOption | RadarSeriesOption | GridComponentOption | LegendComponentOption | RadarComponentOption>;
 const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 export const DEFAULT_CHART_FONT_SIZE = 12;
@@ -143,7 +144,7 @@ const categoryAxis = (m: ChartMetrics, labels: string[], textColor: string | und
     }
   };
 };
-const valueAxis = (m: ChartMetrics, textColor?: string, lineColor?: string) => ({
+const valueAxis = (m: ChartMetrics, textColor?: string, lineColor?: string, locale?: string | null) => ({
   type: 'value' as const,
   axisTick: {
     show: false
@@ -153,7 +154,8 @@ const valueAxis = (m: ChartMetrics, textColor?: string, lineColor?: string) => (
   },
   axisLabel: {
     ...labelStyle(m, textColor),
-    margin: m.px(8)
+    margin: m.px(8),
+    ...(usesDecimalComma(locale) ? { formatter: (value: number) => formatChartNumber(value, locale) } : {})
   },
   splitLine: {
     show: true,
@@ -280,6 +282,8 @@ export interface ChartOptionPayload {
   fontSize?: number;
   /** Rendered chart width in px — lets category labels wrap inside their band. */
   width?: number;
+  /** Locale / BCP-47 language tag (e.g. `cs`, `sk`, `pl`) for decimal formatting. */
+  locale?: string | null;
 }
 export const getChartOption = ({
   type,
@@ -290,8 +294,10 @@ export const getChartOption = ({
   lineSmooth,
   stack,
   fontSize,
-  width
+  width,
+  locale
 }: ChartOptionPayload): EChartOption | null => {
+  const effectiveLocale = resolveChartLocale(locale);
   const m = chartMetrics(fontSize);
   const xCategories: CategoryAxisLayout = { orient: 'x', chartWidth: width };
   const yCategories: CategoryAxisLayout = { orient: 'y', chartWidth: width };
@@ -311,7 +317,7 @@ export const getChartOption = ({
       legend,
       grid: cartesianGrid(m, hasLegend),
       xAxis: categoryAxis(m, data.labels, textColor, xCategories),
-      yAxis: valueAxis(m, textColor, lineColor),
+      yAxis: valueAxis(m, textColor, lineColor, effectiveLocale),
       series: barSeries(m, data, stack ?? false, [BAR_RADIUS, BAR_RADIUS, 0, 0]),
       ...animation
     };
@@ -323,7 +329,7 @@ export const getChartOption = ({
       legend,
       grid: cartesianGrid(m, hasLegend),
       yAxis: categoryAxis(m, data.labels, textColor, yCategories),
-      xAxis: valueAxis(m, textColor, lineColor),
+      xAxis: valueAxis(m, textColor, lineColor, effectiveLocale),
       series: barSeries(m, data, stack ?? false, [0, BAR_RADIUS, BAR_RADIUS, 0]),
       ...animation
     };
@@ -335,7 +341,7 @@ export const getChartOption = ({
       legend,
       grid: cartesianGrid(m, hasLegend),
       xAxis: categoryAxis(m, data.labels, textColor, xCategories),
-      yAxis: valueAxis(m, textColor, lineColor),
+      yAxis: valueAxis(m, textColor, lineColor, effectiveLocale),
       series: lineSeries(m, data, stack ?? false, lineSmooth || false, false),
       ...animation
     };
@@ -350,7 +356,7 @@ export const getChartOption = ({
         ...categoryAxis(m, data.labels, textColor, xCategories),
         boundaryGap: false
       },
-      yAxis: valueAxis(m, textColor, lineColor),
+      yAxis: valueAxis(m, textColor, lineColor, effectiveLocale),
       series: lineSeries(m, data, stack ?? false, lineSmooth || false, true),
       ...animation
     };
@@ -457,8 +463,8 @@ export const getChartOption = ({
       textStyle,
       legend: legendOption(m, data.series.length > 2, textColor),
       grid: cartesianGrid(m, data.series.length > 2),
-      xAxis: valueAxis(m, textColor, lineColor),
-      yAxis: valueAxis(m, textColor, lineColor),
+      xAxis: valueAxis(m, textColor, lineColor, effectiveLocale),
+      yAxis: valueAxis(m, textColor, lineColor, effectiveLocale),
       series: formatedSeries,
       ...animation
     };

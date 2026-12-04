@@ -4,6 +4,8 @@ const cx = bindStyles(styles)
 import { useRef, useMemo, memo, useEffect } from 'react';
 
 import type { ChartData, ChartOptions, ChartType } from '@/types/slides';
+import { getFikaExportLanguage } from '@/configs/exportLanguage';
+import { useI18nContext } from '@/i18n/useI18nContext';
 import { expandChartThemeColors, getChartOption } from './chartOption';
 import * as echarts from 'echarts/core';
 import { BarChart, LineChart, PieChart, ScatterChart, RadarChart } from 'echarts/charts';
@@ -34,6 +36,8 @@ export type IChartProps = {
 };
 
 const Chart = memo((props: IChartProps) => {
+  const { locale: uiLocale } = useI18nContext();
+  const locale = getFikaExportLanguage() || uiLocale;
   const chartRef = useRef<HTMLDivElement | null>(null);
   const chartInst = useRef<echarts.ECharts | null>(null);
   const type = props.type;
@@ -53,6 +57,7 @@ const Chart = memo((props: IChartProps) => {
   const lineColorRef = useRef(lineColor);
   const optionsRef = useRef(options);
   const widthRef = useRef(width);
+  const localeRef = useRef(locale);
   typeRef.current = type;
   dataRef.current = data;
   themeColorsRef.current = themeColors;
@@ -60,6 +65,7 @@ const Chart = memo((props: IChartProps) => {
   lineColorRef.current = lineColor;
   optionsRef.current = options;
   widthRef.current = width;
+  localeRef.current = locale;
 
   const updateOption = () => {
     const option = getChartOption({
@@ -71,7 +77,8 @@ const Chart = memo((props: IChartProps) => {
       lineSmooth: optionsRef.current?.lineSmooth || false,
       stack: optionsRef.current?.stack || false,
       fontSize: optionsRef.current?.fontSize,
-      width: widthRef.current
+      width: widthRef.current,
+      locale: localeRef.current
     });
     if (option) chartInst.current?.setOption(option, true);
   };
@@ -107,7 +114,7 @@ const Chart = memo((props: IChartProps) => {
       return;
     }
     updateOption();
-  }, [type, data, themeColorsProp, textColor, lineColor, options, width]);
+  }, [type, data, themeColorsProp, textColor, lineColor, options, width, locale]);
 
   return <div className={cx('chart')} ref={chartRef} />;
 });

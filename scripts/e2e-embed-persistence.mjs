@@ -11,7 +11,7 @@ import { findBun } from './find-bun.mjs'
 import { inflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import JSZip from 'jszip'
-import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFRawStream } from '@cantoo/pdf-lib'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const embedDir = resolve(process.env.FIKA_EMBED_DIST ?? join(root, 'dist/embed'))
 const require = createRequire(import.meta.url)

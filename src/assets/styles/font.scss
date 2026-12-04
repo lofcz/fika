@@ -37,3 +37,47 @@ $fonts: 'SourceSerif4', 'Inter', 'JetBrainsMono', 'Literata', 'Roboto', 'OpenSan
   font-display: swap;
   src: local('Calibri Bold Italic'), url('../fonts/Carlito-BoldItalic.woff2') format('woff2');
 }
+
+// Native Cambria when available; bundled metric-compatible Caladea otherwise.
+@font-face {
+  font-family: 'Cambria';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local('Cambria'), url('../fonts/Caladea-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cambria';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local('Cambria Bold'), url('../fonts/Caladea-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cambria';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: local('Cambria Italic'), url('../fonts/Caladea-Italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cambria';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: local('Cambria Bold Italic'), url('../fonts/Caladea-BoldItalic.woff2') format('woff2');
+}
+
+// Native Aptos (Microsoft 365 default) when available; bundled Inter otherwise.
+@font-face {
+  font-family: 'Aptos';
+  font-display: swap;
+  src: local('Aptos'), url('../fonts/Inter.woff2') format('woff2');
+}
+
+// Native Consolas when available; bundled JetBrainsMono otherwise.
+@font-face {
+  font-family: 'Consolas';
+  font-display: swap;
+  src: local('Consolas'), url('../fonts/JetBrainsMono.woff2') format('woff2');
+}

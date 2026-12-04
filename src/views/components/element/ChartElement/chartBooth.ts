@@ -3,6 +3,8 @@ import { BarChart, LineChart, PieChart, ScatterChart, RadarChart } from 'echarts
 import { GridComponent, LegendComponent, RadarComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { DEFAULT_CHART_LINE_COLOR } from '@/configs/chart'
+import { getFikaExportLanguage } from '@/configs/exportLanguage'
+import { getFikaLocale } from '@/i18n/locale'
 import { useSlidesStore } from '@/store'
 import type { PPTChartElement } from '@/types/slides'
 import { resolveChartElementSeriesColors, resolveChartLabelColor } from '@/utils/textContrast'
@@ -44,6 +46,7 @@ const renderSvg = (element: PPTChartElement) => {
     stack: element.options?.stack || false,
     fontSize: element.options?.fontSize,
     width,
+    locale: getFikaExportLanguage() || getFikaLocale(),
   })
   if (!option) return ''
   const host = document.createElement('div')

@@ -7,7 +7,7 @@
  *   `pdf:Producer`, `dc:title`, `dc:description` (statement),
  *   `Iptc4xmpExt:DigitalSourceType` and the host's optional custom namespace.
  */
-import { PDFDict, PDFHexString, PDFName, PDFString, type PDFDocument } from 'pdf-lib'
+import { PDFDict, PDFHexString, PDFName, PDFString, type PDFDocument } from '@cantoo/pdf-lib'
 import type { FikaExportMetadata } from '@/configs/exportMetadata'
 
 function escapeXml(value: string): string {

@@ -30,7 +30,8 @@ const FONT_FILES: Record<string, () => string> = {
   sourceserif4: () => new URL('../assets/fonts/SourceSerif4.woff2', import.meta.url).href
 };
 
-const FONT_FACE_NAMES: Record<string, string> = {
+/** Bundled woff2 asset file stems (no spaces). */
+const FONT_FILE_NAMES: Record<string, string> = {
   inter: 'Inter',
   jetbrainsmono: 'JetBrainsMono',
   lato: 'Lato',
@@ -42,6 +43,42 @@ const FONT_FACE_NAMES: Record<string, string> = {
   sourcesanspro: 'SourceSansPro',
   sourceserif4: 'SourceSerif4'
 };
+
+/**
+ * Canonical typeface names written into OOXML `<a:latin typeface="..."/>` and
+ * matched against `pptx.addFont({ fontFace })` and each TTF's internal `name`
+ * table (`nameID 1`), so both embedded fonts and locally installed Office fonts
+ * resolve cleanly without PowerPoint falling back to Arial.
+ */
+const FONT_FACE_NAMES: Record<string, string> = {
+  inter: 'Inter',
+  jetbrainsmono: 'JetBrains Mono',
+  lato: 'Lato',
+  literata: 'Literata',
+  merriweather: 'Merriweather',
+  montserrat: 'Montserrat',
+  opensans: 'Open Sans',
+  roboto: 'Roboto',
+  sourcesanspro: 'Source Sans Pro',
+  sourceserif4: 'Source Serif 4'
+};
+
+/** Native Microsoft Office fonts that PowerPoint provides — never embed. */
+const NATIVE_OFFICE_FONTS = new Set([
+  'aptos',
+  'aptosdisplay',
+  'aptosnarrow',
+  'aptosserif',
+  'aptosmono',
+  'calibri',
+  'calibrilight',
+  'cambria',
+  'cambriamath',
+  'arial',
+  'georgia',
+  'timesnewroman',
+  'consolas',
+]);
 /** A single font decompression must never block the export pipeline. */
 const FONT_DECODE_TIMEOUT_MS = 15000;
 
@@ -58,6 +95,13 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promis
 /** Normalize a CSS font-family token to a comparable lowercase key. */
 const normalizeFamily = (family: string) => family.trim().replace(/^['"]+|['"]+$/g, '').trim().toLowerCase();
 
+/** Normalize a CSS font-family string to its canonical Office typeface name. */
+export const canonicalPptxFontFace = (value: string): string => {
+  const first = value.split(',')[0].trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!first) return '';
+  return FONT_FACE_NAMES[normalizeFamily(first).replace(/\s+/g, '')] ?? first;
+};
+
 /** Collect candidate font families from a CSS font-family string. */
 export const parseFontFamilyList = (value?: string): string[] => {
   if (!value) return [];
@@ -66,7 +110,9 @@ export const parseFontFamilyList = (value?: string): string[] => {
 
 /** Bundled fonts travel with the deck, even when installed on this computer. */
 export const isEmbeddableFont = (family: string): boolean => {
-  return !!FONT_FILES[normalizeFamily(family).replace(/\s+/g, '')];
+  const key = normalizeFamily(family).replace(/\s+/g, '');
+  if (!key || NATIVE_OFFICE_FONTS.has(key)) return false;
+  return !!FONT_FILES[key];
 };
 
 /**
@@ -80,17 +126,17 @@ export const collectEmbeddedFonts = async (usedFamilies: string[]): Promise<AddF
   const seen = new Set<string>();
   for (const raw of usedFamilies) {
     for (const family of parseFontFamilyList(raw)) {
-      if (seen.has(family)) continue;
-      seen.add(family);
+      const key = family.replace(/\s+/g, '');
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
       if (!isEmbeddableFont(family)) continue;
 
-      const key = family.replace(/\s+/g, '');
       const bundledUrl = FONT_FILES[key];
       if (!bundledUrl) continue;
       // The host configures its asset base after importing the embed bundle.
       // Eager URL constants otherwise capture the host page's /create/ path.
       const fileUrl = getFikaAssetBase()
-        ? resolveFikaAsset(`fonts/${FONT_FACE_NAMES[key]}.woff2`)
+        ? resolveFikaAsset(`fonts/${FONT_FILE_NAMES[key]}.woff2`)
         : bundledUrl();
       try {
         const res = await fetch(fileUrl);
@@ -101,7 +147,7 @@ export const collectEmbeddedFonts = async (usedFamilies: string[]): Promise<AddF
         try { fontFile = await withTimeout(worker.request<ArrayBuffer>('font', woff2.buffer, [woff2.buffer]), FONT_DECODE_TIMEOUT_MS, `woff2 decode ${family}`); }
         finally { worker.close(); }
         out.push({
-          fontFace: FONT_FACE_NAMES[family] ?? FONT_FACE_NAMES[family.replace(/\s+/g, '')] ?? family,
+          fontFace: FONT_FACE_NAMES[key] ?? family,
           fontFile,
           fontType: 'ttf'
         });
@@ -125,8 +171,7 @@ export const preparePptxFontFamilies = (commands: PptxExportCommand[]): string[]
     if (!value || typeof value !== 'object') return;
     for (const [key, child] of Object.entries(value)) {
       if (['fontFace', 'headFontFace', 'bodyFontFace'].includes(key) && typeof child === 'string') {
-        const first = child.split(',')[0].trim().replace(/^['"]+|['"]+$/g, '').trim();
-        const family = FONT_FACE_NAMES[normalizeFamily(first).replace(/\s+/g, '')] ?? first;
+        const family = canonicalPptxFontFace(child);
         (value as Record<string, unknown>)[key] = family;
         if (family) families.add(family);
       } else visit(child);

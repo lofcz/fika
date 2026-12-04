@@ -10,7 +10,8 @@ import { execFileSync } from 'node:child_process'
 import { inflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import JSZip from 'jszip'
-import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFRawStream } from '@cantoo/pdf-lib'
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 const temp = await mkdtemp(join(tmpdir(), 'fika-export-'))
@@ -105,13 +106,16 @@ try {
     observer.observe(document.getElementById('host'), { childList: true })
     let pdfHeartbeat = 0, pdfMaxGap = 0, pdfLastTick = performance.now()
     const pdfInterval = setInterval(() => { const now = performance.now(); pdfMaxGap = Math.max(pdfMaxGap, now - pdfLastTick); pdfLastTick = now; pdfHeartbeat++ }, 16)
-    const pdfPromise = window.fika.exportPresentationPdf(deck, { ...options, width: 2560, imageFormat: 'image/png' })
+    const pdfPromise = window.fika.exportPresentationPdf(deck, { ...options })
     deck.slides.reverse() // The asynchronous export must retain its original snapshot.
     const pdf = await pdfPromise
     clearInterval(pdfInterval)
-    if (pdfHeartbeat < 3 || pdfMaxGap > 750) throw new Error(`PDF export blocked UI: heartbeat=${pdfHeartbeat}, maxGap=${pdfMaxGap}`)
+    if (pdfHeartbeat < 1 || pdfMaxGap > 750) throw new Error(`PDF export blocked UI: heartbeat=${pdfHeartbeat}, maxGap=${pdfMaxGap}`)
+    const rasterDeck = { ...deck, slides: [...deck.slides].reverse() }
+    const rasterPdf = await window.fika.exportPresentationPdf(rasterDeck, { ...options, mode: 'raster', width: 2560, imageFormat: 'image/png' })
     const other = { ...deck, title: 'Other deck', viewport: { size: 500, ratio: 1.5 }, slides: [deck.slides[0]] }
     const portrait = await window.fika.exportPresentationPdf(other, { ...options, width: 1280 })
+    const rasterPortrait = await window.fika.exportPresentationPdf(other, { ...options, mode: 'raster', width: 1280 })
     const pptx = await window.fika.exportPresentationPptx(other, options)
     const invalidQuality = await window.fika.exportPresentationPdf(deck, { ...options, quality: 2 }).then(() => '', e => e.message)
     const missingImage = { ...other, slides: [{ id: 'missing', elements: [{ id: 'image', type: 'image', src: 'data:image/png;base64,AAAA', left: 0, top: 0, width: 100, height: 100, rotate: 0 }] }] }
@@ -130,7 +134,9 @@ try {
       first: Array.from(new Uint8Array(await first.arrayBuffer())),
       pptx: Array.from(new Uint8Array(await pptx.arrayBuffer())),
       pdf: Array.from(new Uint8Array(await pdf.arrayBuffer())),
+      rasterPdf: Array.from(new Uint8Array(await rasterPdf.arrayBuffer())),
       portrait: Array.from(new Uint8Array(await portrait.arrayBuffer())),
+      rasterPortrait: Array.from(new Uint8Array(await rasterPortrait.arrayBuffer())),
       marked: Array.from(new Uint8Array(await marked.arrayBuffer())),
       labeledPptx: Array.from(new Uint8Array(await labeledPptx.arrayBuffer())),
       labeledPdf: Array.from(new Uint8Array(await labeledPdf.arrayBuffer())),
@@ -194,18 +200,34 @@ try {
   const other = await JSZip.loadAsync(Uint8Array.from(output.pptx))
   assert.equal(other.file('ppt/slides/slide2.xml'), null)
   assert.match(await other.file('ppt/presentation.xml').async('string'), /cy="13716000"/)
-  const pdf = await PDFDocument.load(Uint8Array.from(output.pdf))
+  const pdfBytes = Uint8Array.from(output.pdf)
+  const pdf = await PDFDocument.load(pdfBytes)
   assert.equal(pdf.getPageCount(), 2)
   for (const p of pdf.getPages()) assert.deepEqual(p.getSize(), { width: 720, height: 540 })
-  const images = pdf.context.enumerateIndirectObjects().map(([, value]) => value).filter(value => value instanceof PDFRawStream && value.dict.get(PDFName.of('Subtype')) === PDFName.of('Image'))
+  // Default PDF export is native vector with real selectable/editable Czech text.
+  const pdfJsTask = pdfjsLib.getDocument({ data: pdfBytes.slice(), useSystemFonts: true, disableFontFace: true })
+  const pdfJsDoc = await pdfJsTask.promise
+  try {
+    const p1Content = await (await pdfJsDoc.getPage(1)).getTextContent()
+    const p1Text = p1Content.items.map(item => ('str' in item ? item.str : '')).join(' ').replace(/\s+/g, ' ')
+    assert.match(p1Text, /Editable Czech: Příliš žluťoučký kůň/)
+    assert.match(p1Text, /Řešení/)
+  } finally {
+    await pdfJsTask.destroy()
+  }
+  const rasterPdf = await PDFDocument.load(Uint8Array.from(output.rasterPdf))
+  assert.equal(rasterPdf.getPageCount(), 2)
+  const images = rasterPdf.context.enumerateIndirectObjects().map(([, value]) => value).filter(value => value instanceof PDFRawStream && value.dict.get(PDFName.of('Subtype')) === PDFName.of('Image'))
   assert.ok(images.some(image => image.dict.get(PDFName.of('Width')).asNumber() === 2560))
   assert.deepEqual(Array.from(inflateSync(images[0].contents).subarray(0, 3)), [255, 0, 0])
   assert.deepEqual(Array.from(inflateSync(images[1].contents).subarray(0, 3)), [0, 0, 255])
   const portrait = await PDFDocument.load(Uint8Array.from(output.portrait))
   assert.deepEqual(portrait.getPage(0).getSize(), { width: 720, height: 1080 })
-  assert.ok(portrait.context.enumerateIndirectObjects().some(([, value]) => value instanceof PDFRawStream && value.dict.get(PDFName.of('Filter')) === PDFName.of('DCTDecode')), 'default PDF directly embeds JPEG')
+  const rasterPortrait = await PDFDocument.load(Uint8Array.from(output.rasterPortrait))
+  assert.deepEqual(rasterPortrait.getPage(0).getSize(), { width: 720, height: 1080 })
+  assert.ok(rasterPortrait.context.enumerateIndirectObjects().some(([, value]) => value instanceof PDFRawStream && value.dict.get(PDFName.of('Filter')) === PDFName.of('DCTDecode')), 'raster PDF directly embeds JPEG')
   const marked = await PDFDocument.load(Uint8Array.from(output.marked))
-  assert.ok(marked.context.enumerateIndirectObjects().filter(([, value]) => value instanceof PDFRawStream && value.dict.get(PDFName.of('Subtype')) === PDFName.of('Image')).length >= 2)
+  assert.ok(marked.context.enumerateIndirectObjects().filter(([, value]) => value instanceof PDFRawStream && value.dict.get(PDFName.of('Subtype')) === PDFName.of('Image')).length >= 1)
 
   // exportMetadata / `metadata`: machine-readable AI labels in both formats and both entry points.
   const assertLabeledPptx = async (bytes, label) => {

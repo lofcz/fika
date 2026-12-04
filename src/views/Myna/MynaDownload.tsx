@@ -5,12 +5,12 @@ import { saveAs } from 'file-saver'
 import Modal from '@/components/Modal'
 import { watermarkSvg } from './svgWatermark'
 import { parseExportPages } from './exportPages'
-import { createMynaPdf, type MynaPdfPage } from './pdf'
 import { useMainStore, useSlidesStore } from '@/store'
 import { renderSlideImage } from '@/embed/render'
 import { getFikaExportWatermark } from '@/configs/exportWatermark'
 import { getFikaExportMetadata, resolveExportMetadata } from '@/configs/exportMetadata'
 import { loadWatermarkImage, watermarkSurfaceFromHex } from '@/utils/pptxExportWatermark'
+import { getFikaAssetBase } from '@/utils/assetBase'
 import { drainCommitQueue } from '@/utils/commitQueue'
 import { bindStyles } from '@/utils/cssm'
 import styles from './myna.module.scss'
@@ -71,10 +71,71 @@ export default function MynaDownload({ onClose }: { onClose: () => void }) {
       // eslint-disable-next-line no-control-regex
       const name = (doc.title || t.untitled()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(0, 150)
       const zip = new JSZip()
-      const pdfPages: MynaPdfPage[] = []
       const rasterFormat = format === 'pdf' || format === 'svg' ? 'jpeg' : format
       let svgFallback = false
       const watermark = await getFikaExportWatermark()?.()
+      if (format === 'pdf') {
+        const [{ buildSlideScenePage }, { createVectorPdfSession }] = await Promise.all([
+          import('@/export/ir/buildSlideScene'),
+          import('@/export/pdf/pdfWriter'),
+        ])
+        const metadata = await resolveExportMetadata(getFikaExportMetadata(), { format: 'pdf', title: doc.title || name })
+        const watermarkLight = watermark ? await loadWatermarkImage(watermark.image) : null
+        const watermarkDark = watermark?.imageOnDark ? await loadWatermarkImage(watermark.imageOnDark) : null
+        const session = await createVectorPdfSession({
+          title: doc.title || name,
+          metadata,
+          watermark,
+          watermarkLight,
+          watermarkDark,
+          assetBaseUrl: getFikaAssetBase() || undefined,
+        })
+        const deckInput = {
+          title: doc.title || name,
+          slides: pages,
+          theme: doc.theme,
+          viewportSize: doc.width,
+          viewportRatio: doc.ratio,
+          viewportWidthInches: doc.width / 96,
+        }
+        const imageCache = new Map()
+        const slideIndexById = new Map(pages.map((s, idx) => [s.id, idx]))
+        for (let i = 0; i < pages.length; i++) {
+          if (cancelled.current) return
+          setProgress({ current: i + 1, total: pages.length })
+          try {
+            const { page } = await buildSlideScenePage(deckInput, i, {
+              timeoutMs: 15000,
+              locale,
+              strictResources: true,
+              imageCache,
+              slideIndexById,
+            })
+            if (cancelled.current) return
+            await session.addPage(page)
+          }
+          catch (vectorErr) {
+            console.warn('[myna] vector PDF page fallback to raster', i + 1, vectorErr)
+            const slide = pages[i]
+            const result = await renderSlideImage({ slide, theme: doc.theme, viewportSize: doc.width, viewportRatio: doc.ratio }, { width: Math.round(doc.width * scale), format: 'image/jpeg', quality, timeoutMs: 15000, fullResolutionImages: true })
+            if (cancelled.current) return
+            const background = slide.background?.type === 'solid' ? slide.background.color : doc.theme.backgroundColor
+            await session.addRasterFallbackPage({
+              bytes: new Uint8Array(await result.blob.arrayBuffer()),
+              format: 'image/jpeg',
+              widthPt: doc.width * .75,
+              heightPt: doc.width * doc.ratio * .75,
+              darkSurface: watermarkSurfaceFromHex(background || '#ffffff') === 'dark',
+            })
+          }
+        }
+        if (cancelled.current) return
+        const bytes = await session.save()
+        if (cancelled.current) return
+        saveAs(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), `${name}.pdf`)
+        onClose()
+        return
+      }
       for (let i = 0; i < pages.length; i++) {
         if (cancelled.current) return
         setProgress({ current: i + 1, total: pages.length })
@@ -111,25 +172,11 @@ export default function MynaDownload({ onClose }: { onClose: () => void }) {
           } finally { markBitmap.close(); pageBitmap.close() }
         }
         if (cancelled.current) return
-        if (format === 'pdf') pdfPages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), pixelWidth: result.width, pixelHeight: result.height, width: doc.width * .75, height: doc.width * doc.ratio * .75 })
-        else if (pages.length === 1) saveAs(blob, `${name}.${format === 'jpeg' ? 'jpg' : format}`)
+        if (pages.length === 1) saveAs(blob, `${name}.${format === 'jpeg' ? 'jpg' : format}`)
         else zip.file(`${String(indices[i] + 1).padStart(3, '0')}.${format === 'jpeg' ? 'jpg' : format}`, blob)
       }
       if (cancelled.current) return
-      if (format === 'pdf') {
-        let bytes = createMynaPdf(pdfPages)
-        const metadata = await resolveExportMetadata(getFikaExportMetadata(), { format: 'pdf', title: doc.title || name })
-        if (metadata) {
-          const [{ PDFDocument }, { applyPdfExportMetadata }] = await Promise.all([import('pdf-lib'), import('@/utils/pdfExportMetadata')])
-          const pdf = await PDFDocument.load(bytes, { updateMetadata: false })
-          if (doc.title) pdf.setTitle(doc.title)
-          applyPdfExportMetadata(pdf, metadata, { title: doc.title || name })
-          bytes = await pdf.save()
-        }
-        if (cancelled.current) return
-        saveAs(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }), `${name}.pdf`)
-      }
-      else if (pages.length > 1) { setProgress('zip'); const blob = await zip.generateAsync({ type: 'blob' }); if (cancelled.current) return; saveAs(blob, `${name}.zip`) }
+      if (pages.length > 1) { setProgress('zip'); const blob = await zip.generateAsync({ type: 'blob' }); if (cancelled.current) return; saveAs(blob, `${name}.zip`) }
       if (svgFallback) setSvgNotice(true)
       else onClose()
     } catch (error) {

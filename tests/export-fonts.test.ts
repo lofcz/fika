@@ -55,7 +55,7 @@ describe('portable presentation fonts', () => {
     slide.addText([{ text: 'Příliš žluťoučký kůň', options: { fontFace: '"Open Sans", Arial, sans-serif' } }], { fontFace: 'Arial' })
     slide.addTable([[{ text: 'Řešení', options: { fontFace: 'Source Serif 4' } }]])
     slide.addShape(pptx.ShapeType.rect, { fontFace: 'Lato' } as any)
-    expect(preparePptxFontFamilies(commands)).toEqual(['Montserrat', 'Inter', 'OpenSans', 'Arial', 'SourceSerif4', 'Lato'])
+    expect(preparePptxFontFamilies(commands)).toEqual(['Montserrat', 'Inter', 'Open Sans', 'Arial', 'Source Serif 4', 'Lato'])
     expect(JSON.stringify(commands)).not.toContain('sans-serif')
     expect(isEmbeddableFont('Inter')).toBe(true)
     expect(isEmbeddableFont(' Open Sans ')).toBe(true)

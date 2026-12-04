@@ -410,6 +410,9 @@ const ensureReusableMathProbe = (): HTMLDivElement => {
       'position:absolute',
       'left:-99999px',
       'top:0',
+      'height:auto',
+      'min-height:0',
+      'max-height:none',
       'line-height:normal',
       'width:max-content',
       'white-space:nowrap',
@@ -513,7 +516,7 @@ export async function measureLatexElement(latex: string): Promise<{
   } catch {}
   const probe = document.createElement('div');
   probe.className = EMBED_ROOT_CLASS;
-  probe.style.cssText = ['position:absolute', 'left:-99999px', 'top:0', `font-size:${LATEX_ELEMENT_FONT_SIZE}px`, 'line-height:normal', 'width:max-content', 'pointer-events:none'].join(';');
+  probe.style.cssText = ['position:absolute', 'left:-99999px', 'top:0', 'height:auto', 'min-height:0', 'max-height:none', `font-size:${LATEX_ELEMENT_FONT_SIZE}px`, 'line-height:normal', 'width:max-content', 'pointer-events:none'].join(';');
   probe.innerHTML = renderLatexElementHtml(latex);
   const host = resolveOffscreenHost();
   host.appendChild(probe);
