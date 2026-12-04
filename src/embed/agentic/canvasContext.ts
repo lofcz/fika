@@ -1,11 +1,13 @@
 import type { Slide } from '@/types/slides'
 import type { FikaCanvasContext, FikaCanvasReadOptions } from './types'
 import { resolvePagePositions } from '@/views/Myna/pageLayout'
+import { htmlToMarkdown } from '@/text/html'
 
 const bounded = (value: number | undefined, fallback: number, max: number) => Number.isFinite(value) ? Math.max(0, Math.min(max, Math.floor(value!))) : fallback
-const text = (html: string, limit: number) => html.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit)
+/** Markdown in the dialect `textUpdate` writes back, cut at `limit` visible characters. */
+const text = (html: string, limit: number) => htmlToMarkdown(html, { maxTextLength: limit }).markdown
 
-/** Bounded summaries never contain image data, SVG paths, or full rich-text HTML. */
+/** Bounded summaries never contain image data, SVG paths, or rich-text HTML (text is Markdown). */
 export function summarizeCanvas(slides: Slide[], activePageId: string | undefined, selectedIds: string[], width: number, ratio: number, options: FikaCanvasReadOptions = {}): FikaCanvasContext {
   const positions = resolvePagePositions(slides, width, width * ratio)
   const offset = bounded(options.offset, 0, 1_000_000), limit = bounded(options.limit, 40, 100)

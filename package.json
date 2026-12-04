@@ -38,6 +38,11 @@
       "import": "./dist/text/index.js",
       "default": "./dist/text/index.js"
     },
+    "./text/html": {
+      "types": "./dist/text/html.d.ts",
+      "import": "./dist/text/html.js",
+      "default": "./dist/text/html.js"
+    },
     "./layout": {
       "types": "./dist/types/utils/resizeDeck.d.ts",
       "import": "./dist/layout/utils/resizeDeck.js",
