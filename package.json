@@ -134,7 +134,7 @@
     "mitt": "^3.0.1",
     "nanoid": "^6.0.1",
     "number-precision": "^1.6.0",
-    "overlayscrollbars": "^2.16.0",
+    "overlayscrollbars": "npm:@lofcz/overlayscrollbars@^2.18.0",
     "parse5": "^8.0.1",
     "pdf-lib": "^1.17.1",
     "perfect-freehand": "^1.2.3",
