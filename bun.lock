@@ -77,7 +77,7 @@
         "tippy.js": "^6.3.7",
         "txml": "^6.0.0",
         "use-sync-external-store": "^1.6.0",
-        "woff-lib": "^0.0.3",
+        "woff-lib": "^0.1.0",
         "zustand": "^5.0.15",
       },
       "devDependencies": {
@@ -760,7 +760,7 @@
 
     "brorand": ["brorand@1.1.0", "", {}, "sha512-cKV8tMCEpQs4hK/ik71d6LrPOnpkpGBR0wzxqr68g2m/LB2GxVYQroAjMJZRVM1Y4BCjCKc3vAamxSzOY2RP+w=="],
 
-    "brotli-lib": ["brotli-lib@0.0.7", "", {}, "sha512-ph4vAFd0gGa9nl94BeFLnjsWt3XfpRD6dPoUWPLrj3GO6qcx2pb7S/2O2zwxt2+a4Co5+cMBuPgj/N0zUo+pvw=="],
+    "brotli-lib": ["brotli-lib@0.1.1", "", {}, "sha512-cUUWFydSRbf9NltbIcuZHJ+4SvyXb8DvEMiCV/0jEuoDYpP6OE/gpvt4tFg8C48aDZyAOHwo3usZVe1EaYEv8w=="],
 
     "browserify-aes": ["browserify-aes@1.2.0", "", { "dependencies": { "buffer-xor": "^1.0.3", "cipher-base": "^1.0.0", "create-hash": "^1.1.0", "evp_bytestokey": "^1.0.3", "inherits": "^2.0.1", "safe-buffer": "^5.0.1" } }, "sha512-+7CHXqGuspUn/Sl5aO7Ea0xWGAtETPXNSAjHo48JfLdPWcMng33Xe4znFvQweqc/uzk5zSOI3H52CYnjCfb5hA=="],
 
@@ -1856,7 +1856,7 @@
 
     "widest-line": ["widest-line@6.0.0", "", { "dependencies": { "string-width": "^8.1.0" } }, "sha512-U89AsyEeAsyoF0zVJBkG9zBgekjgjK7yk9sje3F4IQpXBJ10TF6ByLlIfjMhcmHMJgHZI4KHt4rdNfktzxIAMA=="],
 
-    "woff-lib": ["woff-lib@0.0.3", "", { "dependencies": { "brotli-lib": "^0.0.7" } }, "sha512-GHPHOEUL7A8EXRID4LWiMvEHc7Mag6SN43ly0+QIlrtHxslI09LOOPDAnenN19fO8mv1iguYDKsoGMzJmYMtNQ=="],
+    "woff-lib": ["woff-lib@0.1.0", "", { "dependencies": { "brotli-lib": "^0.1.1" } }, "sha512-jFt2m+jG5FEi9X3ituNv5thtGC5hSFSP0CGkjwt6mCO2tMWLbC3bqV7qUh1SiwYLxHnn76U92OdtXzeI4/SUOA=="],
 
     "word-wrap": ["word-wrap@1.2.5", "", {}, "sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA=="],
 
