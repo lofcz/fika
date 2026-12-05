@@ -144,7 +144,7 @@
     "@pdf-lib/fontkit": "^1.1.1",
     "parse5": "^8.0.1",
     "perfect-freehand": "^1.2.3",
-    "pptxgenjs-plus": "^4.4.0",
+    "pptxgenjs-plus": "^4.4.1",
     "pptxtojson": "npm:@lofcz/pptxtojson@^2.2.9",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.3",

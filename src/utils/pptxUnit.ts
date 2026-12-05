@@ -10,23 +10,23 @@ export const getPPTXImportScale = (sourceWidth: number, targetViewportSize?: num
 };
 
 /**
- * Convert editor-px crop range (percentages) into PptxGenJS image crop sizing (inches).
+ * Convert editor-px crop range (percentages) into exact box dimensions (inches)
+ * plus percent crop insets (`{ l, t, r, b }` in 0–100) for pptxgenjs-plus `options.crop`.
+ * Keeping `imageWidth`/`imageHeight` at the exact element box prevents `<a:ext>` inflation
+ * when emitting `<a:srcRect>` + `<a:stretch><a:fillRect/></a:stretch>`.
  * `pxPerInch` defaults to 96; pass the export `ratioPx2Inch` when the deck viewport is scaled.
  */
 export const getPPTXImageCrop = (width: number, height: number, range: ImageClipDataRange, pxPerInch: number = PPTX_PX_PER_INCH) => {
   const [[startX, startY], [endX, endY]] = normalizeImageClipRange(range);
-  const widthScale = Math.max(0.0001, (endX - startX) / 100);
-  const heightScale = Math.max(0.0001, (endY - startY) / 100);
-  const imageWidth = width / widthScale / pxPerInch;
-  const imageHeight = height / heightScale / pxPerInch;
+  const clampPct = (v: number) => Math.max(0, Math.min(100, v));
   return {
-    imageWidth,
-    imageHeight,
-    sizing: {
-      x: startX / 100 * imageWidth,
-      y: startY / 100 * imageHeight,
-      w: widthScale * imageWidth,
-      h: heightScale * imageHeight
-    }
+    imageWidth: width / pxPerInch,
+    imageHeight: height / pxPerInch,
+    crop: {
+      l: clampPct(startX),
+      t: clampPct(startY),
+      r: clampPct(100 - endX),
+      b: clampPct(100 - endY),
+    },
   };
 };

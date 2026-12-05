@@ -1,4 +1,5 @@
 import { ShapePathFormulasKeys, type LineStyleType, type PPTElement, type PPTElementOutline, type PPTShapeElement } from '@/types/slides';
+import { PPTX_PX_PER_INCH } from '@/utils/pptxUnit';
 import { isAxisAlignedRectPath } from '@/utils/simpleShape';
 
 /** Values `<= 1` are a 0–1 fraction of max rounding (ECMA-376 / pptxgenjs `rectRadius`). Values `> 1` are legacy px. */
@@ -142,15 +143,21 @@ export const outlineElementPatch = (
 };
 
 /**
- * pptxgenjs-plus `rectRadius` (ECMA-376 `a:gd name="adj"` / 50000).
- * 0 = sharp corners, 1 = maximum rounding, 0.2 = 20%.
+ * pptxgenjs-plus `rectRadius` in **inches** (pptxgenjs-plus computes
+ * `adj = clampInt(rectRadius * EMU * 100000 / min(cx, cy), 0, 50000)`).
+ * `pxPerInch` defaults to 96 (`PPTX_PX_PER_INCH`); pass the export `ratioPx2Inch`
+ * when the deck viewport is scaled.
  */
-export const outlineRadiusToPptxRectRadius = (radius: number, width: number, height: number): number => {
-  if (radius <= 0) return 0;
-  if (isOutlineRadiusFraction(radius)) return Math.min(1, radius);
-  const max = Math.min(width, height) / 2;
-  if (max <= 0) return 0;
-  return Math.min(1, radius / max);
+export const outlineRadiusToPptxRectRadius = (
+  radius: number,
+  width: number,
+  height: number,
+  pxPerInch: number = PPTX_PX_PER_INCH,
+): number => {
+  if (radius <= 0 || !(pxPerInch > 0)) return 0;
+  const radiusPx = resolveOutlineRadiusPx(radius, width, height);
+  if (radiusPx <= 0) return 0;
+  return radiusPx / pxPerInch;
 };
 
 /** pptxtojson emits border colors as a structured solid/gradient object. */

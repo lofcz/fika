@@ -11,8 +11,11 @@ import { FONT_VALUES, getFonts } from '../src/configs/font'
 import { createPresentationExporter, formatHtmlForPptx } from '../src/hooks/useExport'
 import { formatChartNumber, pptxChartLocaleFormatCode, usesDecimalComma } from '../src/utils/chartLocale'
 import { collectEmbeddedFonts, isEmbeddableFont, preparePptxFontFamilies } from '../src/utils/exportFonts'
+import { outlineRadiusToPptxRectRadius } from '../src/utils/elementOutline'
 import { applyOmmlRunStyle, prepareLatexToOmml, validateOmmlFragment } from '../src/utils/latexToOmml'
 import { recordPptxExport, type PptxExportCommand } from '../src/utils/pptxExportCommands'
+import { parseSvgIntrinsicDimensions } from '../src/utils/pptxSvgPreview'
+import { getPPTXImageCrop } from '../src/utils/pptxUnit'
 import { cleanEditorHtml } from '../src/utils/prosemirror/commitEditor'
 import { getChartOption } from '../src/views/components/element/ChartElement/chartOption'
 
@@ -165,15 +168,17 @@ describe('Point 4: formatHtmlForPptx (RC1 whitespace, RC2 <br>, RC3 inline math 
   const ratioPx2Pt = 1280 / 10 / 72 // 1.7778
 
   it('RC1: skips inter-block whitespace text nodes without dropping inline spaces', () => {
-    const ulHtml = '<ul style="font-size:30px">\n<li><span>First item</span></li>\n<li><span>Second item</span></li>\n</ul>'
+    const ulHtml = '<ul style="font-size:30px;color:#9C4620">\n<li><span style="color:#193238">First item</span></li>\n<li><span style="color:#193238">Second item</span></li>\n</ul>'
     const ulSlices = formatHtmlForPptx(ulHtml, { ratioPx2Pt, listParaSpaceBeforePt: 7.5 })
     expect(ulSlices).toHaveLength(2)
     expect(ulSlices[0].text).toBe('First item')
-    expect(ulSlices[0].options?.bullet).toBeTruthy()
-    expect(ulSlices[0].options?.paraSpaceBefore).toBe(7.5)
+    expect(ulSlices[0].options?.bullet).toMatchObject({ color: '#9c4620' })
+    // Paragraph 0 (`li:first-child`) has zero top spacing; paragraph >= 1 (`li + li`) gets 7.5pt
+    expect(ulSlices[0].options?.paraSpaceBefore).toBe(0)
     expect(ulSlices[0].options?.breakLine).toBe(true)
     expect(ulSlices[1].text).toBe('Second item')
-    expect(ulSlices[1].options?.bullet).toBeTruthy()
+    expect(ulSlices[1].options?.bullet).toMatchObject({ color: '#9c4620' })
+    expect(ulSlices[1].options?.paraSpaceBefore).toBe(7.5)
     expect(ulSlices[1].options?.breakLine).toBeUndefined()
 
     const paraHtml = '<p>Para 1</p>\n  <p>Para 2</p>'
@@ -247,6 +252,8 @@ describe('Point 4: formatHtmlForPptx (RC1 whitespace, RC2 <br>, RC3 inline math 
     expect(slices[1].options?.omml).toContain('Cambria Math')
     expect(slices[1].options?.omml).toContain('193238')
     expect(slices[1].options?.omml).toContain('lang="cs-CZ"')
+    // Leading space right after inline OMML is preserved as NBSP (\u00A0) so Impress does not strip it
+    expect(slices[2].text).toBe('\u00A0je tangens.')
   })
 
   it('cleanEditorHtml strips non-only-child br.ProseMirror-trailingBreak while preserving sole-child blank paragraphs', () => {
@@ -345,15 +352,269 @@ describe('Point 4: formatHtmlForPptx (RC1 whitespace, RC2 <br>, RC3 inline math 
     const xml = await zip.file('ppt/slides/slide1.xml')!.async('string')
     // inset [1,10,4,8] px at ratioPx2Pt=1.7778 -> [1pt=12700, 5.625pt=71438, 2.25pt=28575, 4.5pt=57150]
     expect(xml).toContain('lIns="57150" tIns="12700" rIns="71438" bIns="28575"')
-    // fixedHeight -> normAutofit
+    // fixedHeight -> normAutofit WITHOUT vertOverflow="clip" (no clip-until-click)
     expect(xml).toContain('<a:normAutofit/>')
+    expect(xml).not.toContain('vertOverflow="clip"')
     // lineHeight 1.25 -> lineSpacingMultiple = 1.25/1.25 = 1.0 -> spcPct="100000"
     expect(xml).toContain('<a:spcPct val="100000"/>')
-    // paragraphSpace 16px / 1.7778 = 9pt -> spcPts="900"
-    expect(xml).toContain('<a:spcPts val="900"/>')
-    // Exactly 2 paragraphs in the shape text box (no phantom blank from \n)
+    // paragraphSpace 16px / 1.7778 = 9pt -> spcPts="900" on paragraph >= 1 ONLY (paragraph 0 has no <a:spcBef>)
     const textShape = xml.match(/<p:sp>(?:(?!<\/p:sp>)[\s\S])*?First(?:(?!<\/p:sp>)[\s\S])*?<\/p:sp>/)![0]
-    expect(textShape.match(/<a:p>/g)).toHaveLength(2)
+    const paras = [...textShape.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)]
+    expect(paras).toHaveLength(2)
+    expect(paras[0][1]).not.toContain('<a:spcBef>')
+    expect(paras[1][1]).toContain('<a:spcPts val="900"/>')
+  })
+})
+
+describe('Point 5: Image cover-crop, rectRadius inches, SVG viewBox, MCE math fallbacks, and no clip-until-click', () => {
+  const baseTheme = {
+    backgroundColor: '#FFFFFF',
+    themeColors: ['#1D4ED8'],
+    fontColor: '#111111',
+    fontName: 'Calibri',
+    outline: { color: '#CCCCCC', width: 1, style: 'solid' as const },
+    shadow: { h: 0, v: 0, blur: 0, color: '#000000' },
+  }
+
+  it('cover-cropped image keeps exact el.width × el.height in <a:ext> and emits <a:srcRect> + <a:stretch><a:fillRect/></a:stretch>', async () => {
+    installExportMocks()
+    const ratioPx2Inch = 128 // 1280 / 10
+    const cropUnit = getPPTXImageCrop(400, 400, [[21.875, 0], [78.125, 100]], ratioPx2Inch)
+    expect(cropUnit.imageWidth).toBeCloseTo(400 / 128, 6)
+    expect(cropUnit.imageHeight).toBeCloseTo(400 / 128, 6)
+    expect(cropUnit.crop).toEqual({ l: 21.875, t: 0, r: 21.875, b: 0 })
+
+    const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const svgWithCharset = `data:image/svg+xml;charset=utf-8;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect width="240" height="120" fill="#1D4ED8"/></svg>')}`
+    const slide = {
+      id: 's-img',
+      elements: [
+        {
+          id: 'img-cover',
+          type: 'image' as const,
+          src: pngDataUrl,
+          left: 64,
+          top: 64,
+          width: 400,
+          height: 400,
+          rotate: 0,
+          fixedRatio: true,
+          radius: 16,
+          clip: { shape: 'rect', range: [[21.875, 0], [78.125, 100]] as [[number, number], [number, number]] },
+        },
+        {
+          id: 'img-ellipse',
+          type: 'image' as const,
+          src: pngDataUrl,
+          left: 520,
+          top: 64,
+          width: 200,
+          height: 200,
+          rotate: 0,
+          fixedRatio: true,
+          radius: 16,
+          clip: { shape: 'ellipse', range: [[0, 0], [100, 100]] as [[number, number], [number, number]] },
+        },
+        {
+          id: 'img-svg-charset',
+          type: 'image' as const,
+          src: svgWithCharset,
+          left: 760,
+          top: 64,
+          width: 240,
+          height: 120,
+          rotate: 0,
+          fixedRatio: true,
+        },
+      ],
+    }
+
+    const exporter = createPresentationExporter(
+      { slides: [slide], theme: baseTheme, viewportSize: 1280, viewportRatio: 0.5625, title: 'ImageFixes' },
+      { language: 'cs' },
+    )
+    const blob = await exporter.exportPPTX([slide], true, true)
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const xml = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    expect(() => parseXml(xml)).not.toThrow()
+
+    const pics = [...xml.matchAll(/<p:pic>([\s\S]*?)<\/p:pic>/g)].map(m => m[1])
+    expect(pics).toHaveLength(3)
+
+    // 1) Cover-cropped image: exact 400×400px = 3.125" = 2857500 EMU (NOT inflated 1.78× to ~5080000!)
+    const coverPic = pics[0]
+    expect(coverPic).toContain('cx="2857500" cy="2857500"')
+    expect(coverPic).toContain('<a:srcRect l="21875" t="0" r="21875" b="0"/>')
+    expect(coverPic).toContain('<a:stretch><a:fillRect/></a:stretch>')
+    // radius: 16px on 400px box -> 16/400 * 100000 = 4000 (accurate corner radius, NOT full pill 50000!)
+    expect(coverPic).toContain('<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 4000"/></a:avLst></a:prstGeom>')
+
+    // 2) Ellipse-clipped image with el.radius keeps prst="ellipse" (not overridden by roundRect)
+    const ellipsePic = pics[1]
+    expect(ellipsePic).toContain('prst="ellipse"')
+    expect(ellipsePic).not.toContain('prst="roundRect"')
+
+    // 3) SVG with ;charset=utf-8;base64, is embedded as inline SVG media (not misrouted to options.path)
+    const svgPic = pics[2]
+    expect(svgPic).toContain('svgBlip')
+    expect(Object.keys(zip.files).some(p => /^ppt\/media\/.*\.svg$/.test(p))).toBe(true)
+
+    // parseSvgIntrinsicDimensions reads viewBox when width/height attrs are omitted
+    expect(parseSvgIntrinsicDimensions(svgWithCharset)).toEqual({ width: 240, height: 120 })
+  })
+
+  it('rectRadius in inches produces accurate adj on small rounded text boxes (not full pill)', async () => {
+    installExportMocks()
+    // 10px radius on 200×100 box at 128 px/in -> 10/128 in -> adj = (10/100)*100000 = 10000
+    expect(outlineRadiusToPptxRectRadius(10, 200, 100, 128)).toBeCloseTo(10 / 128, 6)
+    // 0.2 fraction on 200×100 box -> 0.2 * 50px = 10px -> 10/128 in -> adj = 10000
+    expect(outlineRadiusToPptxRectRadius(0.2, 200, 100, 128)).toBeCloseTo(10 / 128, 6)
+
+    const slide = {
+      id: 's-round-text',
+      elements: [{
+        id: 'txt-round',
+        type: 'text' as const,
+        left: 100,
+        top: 100,
+        width: 200,
+        height: 100,
+        rotate: 0,
+        content: '<p><span style="font-size:20px">Rounded card</span></p><p><span style="font-size:20px">Second para</span></p>',
+        defaultFontName: 'Calibri',
+        defaultColor: '#111111',
+        fill: '#EEF2F6',
+        outline: { color: '#CBD5E1', width: 2, style: 'solid' as const, radius: 10 },
+        paragraphSpace: 14,
+        fixedHeight: true,
+      }],
+    }
+    const exporter = createPresentationExporter(
+      { slides: [slide], theme: baseTheme, viewportSize: 1280, viewportRatio: 0.5625, title: 'RoundText' },
+      { language: 'cs' },
+    )
+    const blob = await exporter.exportPPTX([slide], true, true)
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const xml = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    expect(() => parseXml(xml)).not.toThrow()
+
+    // Rounded text box emits prst="roundRect" with exact adj="val 10000" (NOT 50000 full pill!)
+    expect(xml).toContain('<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 10000"/></a:avLst></a:prstGeom>')
+    // fixedHeight emits normAutofit and NO vertOverflow="clip"
+    expect(xml).toContain('<a:normAutofit/>')
+    expect(xml).not.toContain('vertOverflow="clip"')
+    // Paragraph 0 has NO <a:spcBef>; paragraph 1 has <a:spcBef>
+    const paras = [...xml.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)]
+    expect(paras).toHaveLength(2)
+    expect(paras[0][1]).not.toContain('<a:spcBef>')
+    expect(paras[1][1]).toContain('<a:spcBef>')
+  })
+
+  it('inline math emits <mc:AlternateContent> with <m:oMathPara> + styled <mc:Fallback>, preserves bold/italic & bullet color, and ZERO &amp;ne;', async () => {
+    installExportMocks()
+    const slide = {
+      id: 's-math-inline',
+      elements: [{
+        id: 'txt-math',
+        type: 'text' as const,
+        left: 80,
+        top: 80,
+        width: 640,
+        height: 180,
+        rotate: 0,
+        content: '<ul style="font-size:28px;color:#9C4620"><li><span style="font-size:28px;color:#193238">Podmínka: <strong><span class="fika-math" data-latex="x \\neq k\\pi,\\; k \\in \\mathbb{Z}">x</span></strong></span></li></ul>',
+        defaultFontName: 'Calibri',
+        defaultColor: '#193238',
+        paragraphSpace: 12,
+        fixedHeight: true,
+      }],
+    }
+    const exporter = createPresentationExporter(
+      { slides: [slide], theme: baseTheme, viewportSize: 1280, viewportRatio: 0.5625, title: 'InlineMath' },
+      { language: 'cs' },
+    )
+    const blob = await exporter.exportPPTX([slide], true, true)
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const xml = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    expect(() => parseXml(xml)).not.toThrow()
+
+    expect(xml).toContain('<mc:AlternateContent>')
+    expect(xml).toContain('<mc:Choice Requires="a14"><a14:m><m:oMathPara')
+    expect(xml).toContain('<mc:Fallback>')
+    expect(xml).not.toContain('&amp;ne;')
+    expect(xml).toContain('≠')
+    expect(xml).toContain('∈')
+    expect(xml).toContain('ℤ')
+    // Enclosing <strong> propagated bold b="1" into OMML <a:rPr> and <mc:Fallback>
+    const choiceMatch = xml.match(/<mc:Choice Requires="a14">([\s\S]*?)<\/mc:Choice>/)?.[1] ?? ''
+    expect(choiceMatch).toMatch(/<a:rPr[^>]*\bb="1"/)
+    const fallbackMatch = xml.match(/<mc:Fallback>([\s\S]*?)<\/mc:Fallback>/)?.[1] ?? ''
+    expect(fallbackMatch).toMatch(/<a:rPr[^>]*\bb="1"/)
+    expect(fallbackMatch).toContain('193238')
+    // Bullet accent color preserved via <a:buClr>
+    expect(xml).toContain('<a:buClr><a:srgbClr val="9C4620"/></a:buClr>')
+    // Paragraph 0 has no <a:spcBef>
+    const firstPara = xml.match(/<a:p>([\s\S]*?)<\/a:p>/)?.[1] ?? ''
+    expect(firstPara).not.toContain('<a:spcBef>')
+  })
+
+  it('standalone latex emits slide-level <mc:AlternateContent> with <p:sp> Choice + centered aspect-fitted <p:pic> SVG Fallback, forwards rotate, and avoids Math.sqrt overflow', async () => {
+    installExportMocks()
+    const slide = {
+      id: 's-latex',
+      elements: [{
+        id: 'lx-wide',
+        type: 'latex' as const,
+        left: 100,
+        top: 200,
+        width: 328,
+        height: 120,
+        rotate: 12,
+        latex: '\\sqrt{75}=5\\sqrt{3} \\qquad \\sqrt[3]{24}=2\\sqrt[3]{3}',
+        path: '',
+        color: '#EFF4FA',
+        strokeWidth: 2,
+        viewBox: [638, 72] as [number, number],
+        fixedRatio: true,
+      }],
+    }
+    const exporter = createPresentationExporter(
+      { slides: [slide], theme: baseTheme, viewportSize: 1280, viewportRatio: 0.5625, title: 'StandaloneLatex' },
+      { language: 'cs' },
+    )
+    const blob = await exporter.exportPPTX([slide], true, true)
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const xml = await zip.file('ppt/slides/slide1.xml')!.async('string')
+    expect(() => parseXml(xml)).not.toThrow()
+
+    // Slide-level <mc:AlternateContent> wrapping <p:sp> Choice and <p:pic> Fallback
+    const slideAc = xml.match(/<mc:AlternateContent><mc:Choice Requires="a14"><p:sp>([\s\S]*?)<\/p:sp><\/mc:Choice><mc:Fallback><p:pic>([\s\S]*?)<\/p:pic><\/mc:Fallback><\/mc:AlternateContent>/)
+    expect(slideAc).toBeTruthy()
+    const [, choiceSp, fallbackPic] = slideAc!
+
+    // Exact paintScale = Math.min(328/638, 120/72) = 0.5141 -> 36 * 0.5141 / 1.7778 = 10.41pt -> sz="1041" (NO Math.sqrt oversize!)
+    const szMatch = choiceSp.match(/<a:rPr[^>]*\bsz="(\d+)"/)
+    expect(Number(szMatch?.[1])).toBeGreaterThanOrEqual(1000)
+    expect(Number(szMatch?.[1])).toBeLessThanOrEqual(1100)
+    // Rotation forwarded to BOTH <p:sp> Choice and <p:pic> Fallback (12° = 720000 60000ths)
+    expect(choiceSp).toContain('rot="720000"')
+    expect(fallbackPic).toContain('rot="720000"')
+
+    // Fallback <p:pic> contains vector SVG blip and stays strictly within el.width × el.height, centered vertically
+    expect(fallbackPic).toContain('svgBlip')
+    const boxExt = fallbackPic.match(/<a:ext cx="(\d+)" cy="(\d+)"\/>/)
+    expect(boxExt).toBeTruthy()
+    const maxW = Math.round((328 / 128) * 914400)
+    const maxH = Math.round((120 / 128) * 914400)
+    expect(Number(boxExt![1])).toBeLessThanOrEqual(maxW + 10)
+    expect(Number(boxExt![2])).toBeLessThan(maxH) // wide formula must NOT stretch vertically to full 120px height!
+
+    // Verify embedded SVG preserves exact light color #EFF4FA (white on dark navy) and has viewBox
+    const svgFile = Object.keys(zip.files).find(p => /^ppt\/media\/.*\.svg$/.test(p))
+    expect(svgFile).toBeTruthy()
+    const svgText = await zip.file(svgFile!)!.async('string')
+    expect(svgText).toContain('viewBox="')
+    expect(svgText.toLowerCase()).toContain('#eff4fa')
   })
 })
 
@@ -462,6 +723,15 @@ describe.skipIf(!hasCustomerSamples)('End-to-end PPTX export of customer sample 
       expect(() => parseXml(xml)).not.toThrow()
       // Never leak WordprocessingML w:rPr into PowerPoint slides
       expect(xml).not.toContain('<w:rPr')
+      // Never double-escape HTML5 math entities like &ne;
+      expect(xml).not.toContain('&amp;ne;')
+      // Never emit bare <a14:m> outside <mc:Choice Requires="a14"> or missing <m:oMathPara>
+      for (const m of xml.matchAll(/<a14:m(?:\s[^>]*)?>/g)) {
+        const prefix = xml.slice(Math.max(0, m.index! - 40), m.index!)
+        expect(prefix).toContain('<mc:Choice Requires="a14">')
+        const after = xml.slice(m.index!, m.index! + 80)
+        expect(after).toContain('<m:oMathPara')
+      }
       // Never suffer marginToEmu sub-1pt inch explosion (0.5625" = 514350 EMU) on text-box insets
       expect(xml).not.toMatch(/(?:lIns|tIns|rIns|bIns)="514350"/)
 
@@ -519,8 +789,10 @@ describe.skipIf(!hasCustomerSamples)('End-to-end PPTX export of customer sample 
     expect(podilPara).toContain('<a14:m')
     expect(podilPara).toContain('sz="1688"')
 
-    // fixedHeight boxes get <a:normAutofit/>
+    // fixedHeight boxes get <a:normAutofit/> without vertOverflow="clip", and bullets preserve accent color
     expect(slidesXml.some(xml => xml.includes('<a:normAutofit/>'))).toBe(true)
+    expect(slidesXml.every(xml => !xml.includes('vertOverflow="clip"'))).toBe(true)
+    expect(slidesXml.some(xml => xml.includes('<a:buClr><a:srgbClr val="9C4620"/></a:buClr>'))).toBe(true)
   }, 30000)
 
   it('exports presentation_a4fde01f.json with correct margins, canonical JetBrains Mono, and readable standalone equations', async () => {
@@ -533,14 +805,16 @@ describe.skipIf(!hasCustomerSamples)('End-to-end PPTX export of customer sample 
     expect(slidesXml.every(xml => !xml.includes('typeface="JetBrainsMono"'))).toBe(true)
     expect(presentationXml).toContain('typeface="JetBrains Mono"')
 
-    // Standalone wide equation (\sqrt{75}=5\sqrt{3} ...) must NOT be shrunk to 10.4pt (sz="1040")
+    // Standalone wide equation (\sqrt{75}=5\sqrt{3} ...) uses exact Math.min(scaleW, scaleH) (no Math.sqrt overflow)
+    // and emits slide-level <mc:AlternateContent> with <p:sp> Choice + centered aspect-fitted <p:pic> Fallback
     const sqrt75Slide = slidesXml.find(xml => xml.includes('<m:t xml:space="preserve">75</m:t>'))
     expect(sqrt75Slide).toBeTruthy()
-    const sqrt75Shape = sqrt75Slide!.match(/<p:sp>(?:(?!<\/p:sp>)[\s\S])*?<m:t xml:space="preserve">75<\/m:t>(?:(?!<\/p:sp>)[\s\S])*?<\/p:sp>/)?.[0]
-    expect(sqrt75Shape).toBeTruthy()
-    const szMatch = sqrt75Shape!.match(/<a:rPr[^>]*\bsz="(\d+)"/)
-    expect(Number(szMatch?.[1])).toBeGreaterThanOrEqual(1700)
-    expect(sqrt75Shape).toContain('<a:normAutofit/>')
+    const sqrt75Ac = sqrt75Slide!.match(/<mc:AlternateContent><mc:Choice Requires="a14"><p:sp>(?:(?!<\/p:sp>)[\s\S])*?<m:t xml:space="preserve">75<\/m:t>(?:(?!<\/p:sp>)[\s\S])*?<\/p:sp><\/mc:Choice><mc:Fallback><p:pic>[\s\S]*?<\/p:pic><\/mc:Fallback><\/mc:AlternateContent>/)?.[0]
+    expect(sqrt75Ac).toBeTruthy()
+    const szMatch = sqrt75Ac!.match(/<a:rPr[^>]*\bsz="(\d+)"/)
+    expect(Number(szMatch?.[1])).toBeGreaterThanOrEqual(1000)
+    expect(Number(szMatch?.[1])).toBeLessThanOrEqual(1100)
+    expect(sqrt75Ac).toContain('<a:normAutofit/>')
 
     // [1, 10, 0, 0] inset must map to tIns=12700 (1pt), rIns=71438 (5.625pt), bIns=0, lIns=0 — NOT swapped!
     const insetSlide = slidesXml.find(xml => xml.includes('tIns="12700"') && xml.includes('rIns="71438"'))

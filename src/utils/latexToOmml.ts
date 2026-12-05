@@ -4,10 +4,38 @@
  */
 
 import tinycolor from 'tinycolor2';
+import { decodeHTMLStrict } from 'entities';
 import { mml2omml } from 'mathml2omml-plus';
 import { parseXml } from '@rgrove/parse-xml';
 import { convertLatexToMathMlSync, ensureMathliveReady } from '@/utils/math';
 const MATH_NS = 'http://www.w3.org/1998/Math/MathML';
+const XML_PREDEFINED_ENTITIES = new Set(['&amp;', '&lt;', '&gt;', '&quot;', '&apos;']);
+const HTML_ENTITY_RE = /&(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#x[0-9a-fA-F]+);/g;
+
+function escapeXmlEntityChars(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Decode HTML5 named and numeric entities emitted by MathLive (e.g. `&ne;`,
+ * `&nbsp;`, `&Ropf;`, `&#x03c0;`) into literal Unicode BEFORE `mml2omml`
+ * parses MathML, while preserving XML's 5 predefined entities (`&amp;`,
+ * `&lt;`, `&gt;`, `&quot;`, `&apos;`) so XML structure stays well-formed.
+ */
+export function decodeMathMlEntities(mathml: string): string {
+  if (!mathml || !mathml.includes('&')) return mathml;
+  return mathml.replace(HTML_ENTITY_RE, entity => {
+    if (XML_PREDEFINED_ENTITIES.has(entity)) return entity;
+    const decoded = decodeHTMLStrict(entity);
+    if (decoded === entity) return entity;
+    return escapeXmlEntityChars(decoded);
+  });
+}
 
 /**
  * Characters XML 1.0 forbids anywhere in a document: C0 controls other than
@@ -43,7 +71,8 @@ function wrapMathMl(fragment: string): string {
   return `<math xmlns="${MATH_NS}">${trimmed}</math>`;
 }
 function mathMlToOmml(mathmlFragment: string): string {
-  const omml = stripXmlIllegalChars(mml2omml(wrapMathMl(mathmlFragment)) || '');
+  const decodedMathMl = decodeMathMlEntities(wrapMathMl(mathmlFragment));
+  const omml = stripXmlIllegalChars(mml2omml(decodedMathMl) || '');
   if (!omml || !/<m:oMath[\s/>]/i.test(omml)) {
     throw new Error('mathml2omml produced no m:oMath');
   }
@@ -117,18 +146,24 @@ export function applyOmmlRunStyle(omml: string, style: OmmlRunStyle): string {
   const ctrlRPr = buildArPr(style);
 
   const withRunPr = omml.replace(/<m:r(\s[^>]*)?>([\s\S]*?)<\/m:r>/g, (_full, attrs = '', body: string) => {
-    let wBold = false;
-    let wItalic = false;
+    let runBold = Boolean(style.bold);
+    let runItalic = Boolean(style.italic);
     const cleanedBody = body.replace(W_RPR_RE, wRpr => {
-      if (/<w:b\b(?![^>]*w:val=["'](?:0|false)["'])/i.test(wRpr)) wBold = true;
-      if (/<w:i\b(?![^>]*w:val=["'](?:0|false)["'])/i.test(wRpr)) wItalic = true;
+      if (/<w:b\b(?![^>]*w:val=["'](?:0|false)["'])/i.test(wRpr)) runBold = true;
+      if (/<w:i\b(?![^>]*w:val=["'](?:0|false)["'])/i.test(wRpr)) runItalic = true;
       return '';
     });
-    const runRPr = (wBold && !style.bold) || (wItalic && !style.italic)
-      ? buildArPr({ ...style, bold: style.bold || wBold, italic: style.italic || wItalic })
+    const existingArPr = A_RPR_RE.exec(cleanedBody)?.[0];
+    if (existingArPr) {
+      const openTag = existingArPr.slice(0, existingArPr.indexOf('>') + 1);
+      if (/\bb=["'](?:1|true)["']/i.test(openTag)) runBold = true;
+      if (/\bi=["'](?:1|true)["']/i.test(openTag)) runItalic = true;
+    }
+    const runRPr = runBold !== Boolean(style.bold) || runItalic !== Boolean(style.italic)
+      ? buildArPr({ ...style, bold: runBold, italic: runItalic })
       : ctrlRPr;
     let next: string;
-    if (A_RPR_RE.test(cleanedBody)) {
+    if (existingArPr) {
       next = cleanedBody.replace(A_RPR_RE, runRPr);
     } else if (M_RPR_RE.test(cleanedBody)) {
       next = cleanedBody.replace(M_RPR_RE, match => `${match}${runRPr}`);

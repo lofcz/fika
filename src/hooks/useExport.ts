@@ -7,7 +7,7 @@ import type pptxgen from 'pptxgenjs-plus';
 import tinycolor from 'tinycolor2';
 import { useMainStore, useSlidesStore } from '@/store';
 import { captureToJpegDataUrl, captureToPngDataUrl } from '@/utils/snapdomCapture';
-import type { Gradient, ImageElementFilters, LinePoint, PPTAnimation, PPTElementEffects, PPTElementOutline, PPTElementShadow, PPTElementLink, PPTTextElement, Slide, SlideTheme } from '@/types/slides';
+import type { Gradient, ImageElementFilters, LinePoint, PPTAnimation, PPTElementEffects, PPTElementOutline, PPTElementShadow, PPTElementLink, PPTLatexElement, PPTTextElement, Slide, SlideTheme } from '@/types/slides';
 import { outlineRadiusToPptxRectRadius, resolveShapePaintPath } from '@/utils/elementOutline';
 import { getElementRange, getLineElementPath, getTableThemeColors } from '@/utils/element';
 import { type AST, toAST } from '@/utils/htmlParser';
@@ -16,6 +16,8 @@ import { type SvgPoints, toPoints } from '@/utils/svgPathParser';
 import { LATEX_ELEMENT_FONT_SIZE, MATH_CLASS } from '@/utils/math';
 import { latexPaintScale } from '@/utils/latex';
 import { applyOmmlRunStyle, prepareLatexToOmml, stripXmlIllegalChars, tryLatexToOmmlSync } from '@/utils/latexToOmml';
+import { buildOmmlFallbackRuns } from '@/utils/ommlFallbackRuns';
+import { hfmath } from '@/components/LaTeXEditor/hfmath';
 import { collectEmbeddedFonts, preparePptxFontFamilies } from '@/utils/exportFonts';
 import { applyPptxLanguage } from '@/utils/exportLanguage';
 import { getFikaExportLanguage, pptxLanguageTag } from '@/configs/exportLanguage';
@@ -81,6 +83,167 @@ const message = {
  *  does not retry a cross-origin XHR (which surfaces as a CORS console error). */
 const EMPTY_IMAGE_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 import { preparePptxSvgPreviews } from '@/utils/pptxSvgPreview';
+
+const utf8ToBase64 = (text: string): string => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+};
+
+const ensureSvgViewBox = (svg: string, width: number, height: number): string => {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  return svg.replace(/<svg\b([^>]*)>/i, (_match, attrs: string) => {
+    let next = attrs;
+    if (!/\bxmlns\s*=/i.test(next)) next += ' xmlns="http://www.w3.org/2000/svg"';
+    if (!/\bviewBox\s*=/i.test(next)) next += ` viewBox="0 0 ${w} ${h}"`;
+    if (!/\bwidth\s*=/i.test(next)) next += ` width="${w}"`;
+    if (!/\bheight\s*=/i.test(next)) next += ` height="${h}"`;
+    return `<svg${next}>`;
+  });
+};
+
+const fitCenteredBoxInches = (
+  el: Pick<PPTLatexElement, 'left' | 'top' | 'width' | 'height'>,
+  naturalW: number,
+  naturalH: number,
+  ratioPx2Inch: number,
+) => {
+  const safeW = Math.max(1e-3, naturalW);
+  const safeH = Math.max(1e-3, naturalH);
+  const scale = Math.min(el.width / safeW, el.height / safeH);
+  const fwPx = safeW * scale;
+  const fhPx = safeH * scale;
+  return {
+    x: (el.left + (el.width - fwPx) / 2) / ratioPx2Inch,
+    y: (el.top + (el.height - fhPx) / 2) / ratioPx2Inch,
+    w: fwPx / ratioPx2Inch,
+    h: fhPx / ratioPx2Inch,
+  };
+};
+
+const rasterSourceToPngDataUrl = (source: HTMLCanvasElement | HTMLImageElement | ImageBitmap): string | null => {
+  if (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement) {
+    return source.toDataURL('image/png');
+  }
+  if (typeof document === 'undefined') return null;
+  const w = Math.max(1, source.width);
+  const h = Math.max(1, source.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(source as CanvasImageSource, 0, 0, w, h);
+    return canvas.toDataURL('image/png');
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+};
+
+/**
+ * Build an aspect-ratio-fitted, centered `<mc:Fallback><p:pic>` image for a standalone
+ * `type: 'latex'` element so PowerPoint renders native editable OMML (`Choice`) while
+ * LibreOffice Impress renders crisp, correctly colored, unstretched math (`Fallback`).
+ *
+ * In the browser, captures the exact MathLive/KaTeX raster (preserving full Unicode/Czech
+ * diacritics and typography). Falls back (and runs in headless Node) to clean stroke-only
+ * `hfmath` vector SVG with explicit `viewBox`.
+ */
+async function buildLatexFallbackImage(
+  el: PPTLatexElement,
+  color: string,
+  ratioPx2Inch: number,
+): Promise<pptxgen.ImageProps | undefined> {
+  if (!(el.width > 0) || !(el.height > 0)) return undefined;
+
+  if (typeof document !== 'undefined' && el.latex) {
+    try {
+      const [{ ensureMathliveReady }, { collectRasterJobs, getLatexRaster }] = await Promise.all([
+        import('@/utils/math'),
+        import('@/paint/rasterResources'),
+      ]);
+      await ensureMathliveReady();
+      let source = getLatexRaster(el, () => {});
+      if (!source) {
+        const jobs = collectRasterJobs(() => { getLatexRaster(el, () => {}); });
+        if (jobs.size) {
+          await Promise.race([
+            Promise.allSettled(jobs.values()),
+            new Promise<void>(resolve => setTimeout(resolve, 10_000)),
+          ]);
+          source = getLatexRaster(el, () => {});
+        }
+      }
+      if (source) {
+        const pngDataUrl = rasterSourceToPngDataUrl(source);
+        if (pngDataUrl) {
+          const cssW = 'style' in source && source.style.width ? parseFloat(source.style.width) : source.width;
+          const cssH = 'style' in source && source.style.height ? parseFloat(source.style.height) : source.height;
+          const rw = Number.isFinite(cssW) && cssW > 0 ? cssW : source.width;
+          const rh = Number.isFinite(cssH) && cssH > 0 ? cssH : source.height;
+          if (rw > 0 && rh > 0) {
+            const box = fitCenteredBoxInches(el, rw, rh, ratioPx2Inch);
+            return {
+              data: pngDataUrl,
+              ...box,
+              ...(el.rotate ? { rotate: el.rotate } : {}),
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to vector hfmath SVG fallback.
+    }
+  }
+
+  let pathD = '';
+  let vbX = 0;
+  let vbY = 0;
+  let vbW = 0;
+  let vbH = 0;
+  if (el.latex) {
+    try {
+      const eq = new hfmath(el.latex);
+      const d = eq.pathd({});
+      const box = eq.box({});
+      if (d && Number.isFinite(box.w) && Number.isFinite(box.h) && box.w > 0 && box.h > 0) {
+        const pad = 8;
+        pathD = d;
+        vbX = box.x - pad;
+        vbY = box.y - pad;
+        vbW = box.w + pad * 2;
+        vbH = box.h + pad * 2;
+      }
+    } catch {
+      // Fall back to saved el.path below.
+    }
+  }
+  if (!pathD && el.path && el.viewBox?.[0] > 0 && el.viewBox?.[1] > 0) {
+    pathD = el.path;
+    vbX = 0;
+    vbY = 0;
+    vbW = el.viewBox[0];
+    vbH = el.viewBox[1];
+  }
+  if (!pathD || !(vbW > 0) || !(vbH > 0)) return undefined;
+
+  const strokeW = el.strokeWidth && el.strokeWidth > 0 ? el.strokeWidth : 2;
+  const safeColor = color.replace(/["<>]/g, '');
+  const rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="${vbW}" height="${vbH}"><path d="${pathD}" fill="none" stroke="${safeColor}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const svg = ensureSvgViewBox(rawSvg, vbW, vbH);
+  const svgDataUrl = `data:image/svg+xml;base64,${utf8ToBase64(svg)}`;
+  const box = fitCenteredBoxInches(el, vbW, vbH, ratioPx2Inch);
+  return {
+    data: svgDataUrl,
+    ...(typeof Image === 'undefined' ? { svgPngData: EMPTY_IMAGE_DATA_URL } : {}),
+    ...box,
+    ...(el.rotate ? { rotate: el.rotate } : {}),
+  };
+}
 interface ExportImageConfig {
   quality: number
   width: number
@@ -174,6 +337,7 @@ export interface FormatHtmlForPptxOptions {
   minFontSizePt?: number;
   fontSizeScale?: number;
   align?: pptxgen.HAlign;
+  paraSpaceBeforePt?: number;
   listParaSpaceBeforePt?: number;
   lang?: string;
 }
@@ -196,6 +360,7 @@ export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions):
     minFontSizePt,
     fontSizeScale,
     align: fallbackAlign,
+    paraSpaceBeforePt,
     listParaSpaceBeforePt,
     lang,
   } = opts;
@@ -232,20 +397,20 @@ export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions):
   };
 
   const applyBulletAndIndent = (options: pptxgen.TextPropsOptions, styleObj: Record<string, string>, runFontSizePt?: number) => {
-    const listParaSpace = listParaSpaceBeforePt !== undefined ? listParaSpaceBeforePt : 0.1;
+    const bulletColor = styleObj['list-color'] ? formatCssColor(styleObj['list-color']).color : undefined;
     if (bulletFlag && styleObj['list-type'] === 'ol') {
       options.bullet = {
         type: 'number',
-        indent: (runFontSizePt || defaultFontSize) * 1.25
+        indent: (runFontSizePt || defaultFontSize) * 1.25,
+        ...(bulletColor ? { color: bulletColor } : {}),
       };
-      options.paraSpaceBefore = listParaSpace;
       bulletFlag = false;
     }
     if (bulletFlag && styleObj['list-type'] === 'ul') {
       options.bullet = {
-        indent: (runFontSizePt || defaultFontSize) * 1.25
+        indent: (runFontSizePt || defaultFontSize) * 1.25,
+        ...(bulletColor ? { color: bulletColor } : {}),
       };
-      options.paraSpaceBefore = listParaSpace;
       bulletFlag = false;
     }
     if (indent) {
@@ -326,6 +491,15 @@ export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions):
           const mathColor = inheritedColor ? formatCssColor(inheritedColor).color : fallbackColor;
           if (mathColor) options.color = mathColor;
 
+          const rawMathWeight = mathOwnStyle['font-weight'] || baseStyleObj['font-weight'];
+          const numMathWeight = rawMathWeight ? Number(rawMathWeight) : NaN;
+          const isMathBold = rawMathWeight === 'bold' || (Number.isFinite(numMathWeight) && numMathWeight >= 600);
+          if (isMathBold) options.bold = true;
+
+          const rawMathStyle = mathOwnStyle['font-style'] || baseStyleObj['font-style'];
+          const isMathItalic = rawMathStyle === 'italic';
+          if (isMathItalic) options.italic = true;
+
           applyBulletAndIndent(options, baseStyleObj, effectiveMathFontSizePt);
           flushPendingSoftBreaks(options, mathAlign, effectiveMathFontSizePt);
 
@@ -333,8 +507,16 @@ export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions):
             options.omml = applyOmmlRunStyle(omml, {
               color: mathColor,
               fontSizePt: effectiveMathFontSizePt,
+              bold: isMathBold || undefined,
+              italic: isMathItalic || undefined,
               lang,
             });
+            options.ommlFallback = buildOmmlFallbackRuns(latex, {
+              color: mathColor,
+              fontSize: effectiveMathFontSizePt,
+              bold: isMathBold || undefined,
+              lang,
+            }) as pptxgen.TextProps[];
             slices.push({
               text: '',
               options
@@ -407,12 +589,15 @@ export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions):
         }
         if (tagName === 'ul') {
           styleObj['list-type'] = 'ul';
+          if (styleObj['color']) styleObj['list-color'] = styleObj['color'];
         }
         if (tagName === 'ol') {
           styleObj['list-type'] = 'ol';
+          if (styleObj['color']) styleObj['list-color'] = styleObj['color'];
         }
         if (tagName === 'li') {
           bulletFlag = true;
+          if (styleObj['color']) styleObj['list-color'] = styleObj['color'];
         }
         if (tagName === 'p') {
           const dataIndentAttr = item.attributes.find(attr => attr.key === 'data-indent');
@@ -555,6 +740,50 @@ export function formatHtmlForPptx(html: string, opts: FormatHtmlForPptxOptions):
   };
 
   parse(ast);
+
+  // Apply paragraph spacing per paragraph so paragraph 0 (`p:first-child` / first `li`)
+  // has zero top spacing (`paraSpaceBefore = 0`) and paragraph >= 1 uses the block/list gap.
+  // Also preserve a leading ASCII space on a text run immediately following an inline OMML
+  // run as `\u00A0` so LibreOffice Impress does not strip the space after `</mc:AlternateContent>`.
+  let paraIdx = 0;
+  let isParaStart = true;
+  for (let i = 0; i < slices.length; i++) {
+    const slice = slices[i];
+    if (!slice.options) slice.options = {};
+    if (!isParaStart && slice.options.bullet) {
+      paraIdx++;
+      isParaStart = true;
+    }
+    if (
+      !isParaStart
+      && i > 0
+      && slices[i - 1].options?.omml
+      && !slice.options.softBreakBefore
+      && typeof slice.text === 'string'
+      && slice.text.startsWith(' ')
+    ) {
+      slice.text = `\u00A0${slice.text.slice(1)}`;
+    }
+    if (isParaStart) {
+      if (paraIdx === 0) {
+        slice.options.paraSpaceBefore = 0;
+      } else {
+        const isList = !!slice.options.bullet;
+        const sp = isList
+          ? (listParaSpaceBeforePt !== undefined ? listParaSpaceBeforePt : paraSpaceBeforePt !== undefined ? paraSpaceBeforePt : 0.1)
+          : paraSpaceBeforePt;
+        if (sp !== undefined && sp > 0) {
+          slice.options.paraSpaceBefore = sp;
+        }
+      }
+      isParaStart = false;
+    }
+    if (slice.options.breakLine) {
+      paraIdx++;
+      isParaStart = true;
+    }
+  }
+
   return slices;
 }
 
@@ -1134,6 +1363,7 @@ export function createPresentationExporter(
     minFontSizePt?: number;
     fontSizeScale?: number;
     align?: pptxgen.HAlign;
+    paraSpaceBeforePt?: number;
     listParaSpaceBeforePt?: number;
   }) => formatHtmlForPptx(html, {
     ratioPx2Pt,
@@ -1143,6 +1373,7 @@ export function createPresentationExporter(
     minFontSizePt: fallback?.minFontSizePt,
     fontSizeScale: fallback?.fontSizeScale,
     align: fallback?.align,
+    paraSpaceBeforePt: fallback?.paraSpaceBeforePt,
     listParaSpaceBeforePt: fallback?.listParaSpaceBeforePt,
     lang: language || undefined,
   });
@@ -1380,13 +1611,12 @@ export function createPresentationExporter(
   };
 
   const isBase64Image = (url: string) => {
-    const regex = /^data:image\/[^;]+;base64,/;
-    return url.match(regex) !== null;
+    return /^data:image\/[^;,]+(?:;[^;,]+)*;base64,/i.test(url);
   };
 
   const isSVGImage = (url: string) => {
-    const isSVGBase64 = /^data:image\/svg\+xml;base64,/.test(url);
-    const isSVGUrl = /\.svg$/.test(url);
+    const isSVGBase64 = /^data:image\/svg\+xml(?:;[^;,]+)*;base64,/i.test(url);
+    const isSVGUrl = /\.svg(?:[?#]|$)/i.test(url);
     return isSVGBase64 || isSVGUrl;
   };
 
@@ -1408,7 +1638,7 @@ export function createPresentationExporter(
     }
   };
 
-  const rasterizeAvifBlobToPngDataUrl = async (blob: Blob): Promise<string | null> => {
+  const rasterizeBitmapBlobToPngDataUrl = async (blob: Blob): Promise<string | null> => {
     try {
       const bitmap = await createImageBitmap(blob);
       try {
@@ -1429,13 +1659,14 @@ export function createPresentationExporter(
 
   /**
    * Read a Blob as a data URL for pptxgenjs `options.data` / `cover`.
-   * Preserves animated GIFs intact for PowerPoint; converts AVIF (unsupported by
-   * most PowerPoint builds) into PNG so exported slides never render broken icons.
+   * Preserves animated GIFs intact for PowerPoint; converts AVIF and WebP (unsupported
+   * by older PowerPoint/Impress builds and pptxgenjs imageDimensions) into PNG so
+   * exported slides never render broken icons.
    */
   const blobToDataUrl = async (blob: Blob): Promise<string> => {
     const mime = (blob.type || '').split(';')[0].trim().toLowerCase();
-    if (mime === 'image/avif') {
-      const converted = await rasterizeAvifBlobToPngDataUrl(blob);
+    if (mime === 'image/avif' || mime === 'image/webp') {
+      const converted = await rasterizeBitmapBlobToPngDataUrl(blob);
       if (converted) return converted;
     }
     return new Promise((resolve, reject) => {
@@ -1852,17 +2083,15 @@ export function createPresentationExporter(
                     minFontSize: el.minFontSize,
                   })
                 : 1;
-              const scaledBaseFontSizePt = fitScale < 1
-                ? (minFontSizePt ? Math.max(baseFontSizePt * fitScale, minFontSizePt) : baseFontSizePt * fitScale)
-                : baseFontSizePt;
               const defaultColorFmt = el.defaultColor ? formatColor(el.defaultColor) : undefined;
               const defaultColor = defaultColorFmt ? defaultColorFmt.color : undefined;
+              const paraSpaceBeforePt = (el.paragraphSpace === undefined ? 5 : el.paragraphSpace) / ratioPx2Pt;
               const textProps = formatHTML(el.content, {
                 color: defaultColor,
                 fontSizePt: baseFontSizePt,
                 minFontSizePt,
-                fontSizeScale: fitScale < 1 ? fitScale : undefined,
                 align: el.placeholderAlign,
+                paraSpaceBeforePt,
                 listParaSpaceBeforePt: el.paragraphSpace !== undefined ? el.paragraphSpace / ratioPx2Pt : undefined,
               });
               const options: pptxgen.TextPropsOptions = {
@@ -1870,12 +2099,11 @@ export function createPresentationExporter(
                 y: el.top / ratioPx2Inch,
                 w: el.width / ratioPx2Inch,
                 h: el.height / ratioPx2Inch,
-                fontSize: scaledBaseFontSizePt,
+                fontSize: minFontSizePt ? Math.max(baseFontSizePt, minFontSizePt) : baseFontSizePt,
                 fontFace: pptxDefaultFontFace(),
                 color: '#000000',
                 valign: el.vAlign || 'top',
                 margin: insetToPptxMargin(inset),
-                paraSpaceBefore: 5 / ratioPx2Pt,
                 lineSpacingMultiple: 1.5 / 1.25
               };
               if (el.rotate) options.rotate = el.rotate;
@@ -1895,14 +2123,19 @@ export function createPresentationExporter(
               applyEffectsOption(options as Record<string, unknown>, el.effects);
               if (el.outline?.width) options.line = getOutlineOption(el.outline);
               if (el.outline?.radius) {
-                options.rectRadius = outlineRadiusToPptxRectRadius(el.outline.radius, el.width, el.height);
+                const rectRadius = outlineRadiusToPptxRectRadius(el.outline.radius, el.width, el.height, ratioPx2Inch);
+                if (rectRadius > 0) {
+                  options.rectRadius = rectRadius;
+                  options.shape = pptx.ShapeType.roundRect;
+                }
               }
               if (el.opacity !== undefined) options.transparency = (1 - el.opacity) * 100;
-              if (el.paragraphSpace !== undefined) options.paraSpaceBefore = el.paragraphSpace / ratioPx2Pt;
               if (el.vertical) options.vert = 'eaVert';
               if (el.fixedHeight) {
-                options.vertOverflow = 'clip';
                 options.fit = 'shrink';
+                if (fitScale < 1) {
+                  options.fontScale = Math.max(1, Math.min(100, Math.round(fitScale * 100)));
+                }
               }
               if (phName) options.placeholder = phName;
               if (!el.fixedHeight && !phName && !el.placeholder) options.fit = 'resize';
@@ -1911,7 +2144,7 @@ export function createPresentationExporter(
               if (animation) options.animation = animation;
               pptxSlide.addText(textProps, options);
             } else if (el.type === 'image') {
-              const imgSrc = sources.get(el.src) ?? el.src;
+              let imgSrc = sources.get(el.src) ?? el.src;
               const isUnresolvedSlot = !imgSrc || el.mediaState?.status === 'pending' || el.mediaState?.status === 'error';
               if (isUnresolvedSlot) {
                 const isErrorSlot = el.mediaState?.status === 'error';
@@ -1926,7 +2159,9 @@ export function createPresentationExporter(
                     : { color: isErrorSlot ? 'F43F5E' : 'CBD5E1', width: 1, dashType: 'dash' }
                 };
                 if (el.rotate) placeholderOptions.rotate = el.rotate;
-                if (el.radius) placeholderOptions.rectRadius = outlineRadiusToPptxRectRadius(el.radius, el.width, el.height);
+                if (el.radius && el.clip?.shape !== 'ellipse') {
+                  placeholderOptions.rectRadius = outlineRadiusToPptxRectRadius(el.radius, el.width, el.height, ratioPx2Inch);
+                }
                 if (el.shadow) placeholderOptions.shadow = getShadowOption(el.shadow);
                 applyObjectMeta(placeholderOptions as Record<string, unknown>, el, hiddenIds);
                 pptxSlide.addShape(
@@ -1938,6 +2173,14 @@ export function createPresentationExporter(
                   placeholderOptions
                 );
                 continue;
+              }
+              if (typeof document !== 'undefined' && typeof createImageBitmap === 'function' && /^data:image\/(webp|avif)[;,]/i.test(imgSrc)) {
+                try {
+                  const res = await fetch(imgSrc);
+                  const converted = await rasterizeBitmapBlobToPngDataUrl(await res.blob());
+                  if (converted) imgSrc = converted;
+                } catch {
+                }
               }
               const options: pptxgen.ImageProps = {
                 x: el.left / ratioPx2Inch,
@@ -1957,20 +2200,20 @@ export function createPresentationExporter(
               if (el.filters?.opacity) options.transparency = 100 - parseInt(el.filters?.opacity);
               const recolor = imageRecolorFromFilters(el.filters);
               if (recolor) options.recolor = recolor;
-              if (el.radius) options.rectRadius = outlineRadiusToPptxRectRadius(el.radius, el.width, el.height);
+              const isEllipseClip = el.clip?.shape === 'ellipse';
+              if (el.radius && !isEllipseClip) {
+                options.rectRadius = outlineRadiusToPptxRectRadius(el.radius, el.width, el.height, ratioPx2Inch);
+              }
               if (el.outline?.width) options.line = getOutlineOption(el.outline);
               if (el.shadow) options.shadow = getShadowOption(el.shadow);
               applyEffectsOption(options as Record<string, unknown>, el.effects);
               applyObjectMeta(options as Record<string, unknown>, el, hiddenIds);
               if (el.clip) {
-                if (el.clip.shape === 'ellipse') options.rounding = true;
-                const crop = getPPTXImageCrop(el.width, el.height, normalizeImageClipRange(el.clip.range), ratioPx2Inch);
-                options.w = crop.imageWidth;
-                options.h = crop.imageHeight;
-                options.sizing = {
-                  type: 'crop',
-                  ...crop.sizing
-                };
+                if (isEllipseClip) options.rounding = true;
+                const { crop } = getPPTXImageCrop(el.width, el.height, normalizeImageClipRange(el.clip.range), ratioPx2Inch);
+                if (crop.l > 0 || crop.t > 0 || crop.r > 0 || crop.b > 0) {
+                  options.crop = crop;
+                }
               }
               const animation = animationForElement(el.id, slide.animations);
               if (animation) options.animation = animation;
@@ -2045,7 +2288,7 @@ export function createPresentationExporter(
                 applyEffectsOption(options as Record<string, unknown>, el.effects);
                 applyObjectMeta(options as Record<string, unknown>, el, hiddenIds, !!el.text);
                 if (el.outline?.width) options.line = getOutlineOption(el.outline);
-                if (el.outline?.radius) options.rectRadius = outlineRadiusToPptxRectRadius(el.outline.radius, el.width, el.height);
+                if (el.outline?.radius) options.rectRadius = outlineRadiusToPptxRectRadius(el.outline.radius, el.width, el.height, ratioPx2Inch);
                 if (el.rotate) options.rotate = el.rotate;
                 if (el.link) {
                   const linkOption = getLinkOption(el.link);
@@ -2072,15 +2315,13 @@ export function createPresentationExporter(
                       minFontSize: el.text.minFontSize,
                     })
                   : 1;
-                const scaledShapeFontSizePt = shapeFitScale < 1
-                  ? (shapeMinFontSizePt ? Math.max(shapeFontSizePt * shapeFitScale, shapeMinFontSizePt) : shapeFontSizePt * shapeFitScale)
-                  : shapeFontSizePt;
                 const shapeDefaultColor = el.text.defaultColor ? formatColor(el.text.defaultColor).color : undefined;
+                const shapeParaSpaceBeforePt = (el.text.paragraphSpace === undefined ? 5 : el.text.paragraphSpace) / ratioPx2Pt;
                 const textProps = formatHTML(el.text.content, {
                   color: shapeDefaultColor,
                   fontSizePt: shapeFontSizePt,
                   minFontSizePt: shapeMinFontSizePt,
-                  fontSizeScale: shapeFitScale < 1 ? shapeFitScale : undefined,
+                  paraSpaceBeforePt: shapeParaSpaceBeforePt,
                   listParaSpaceBeforePt: el.text.paragraphSpace !== undefined ? el.text.paragraphSpace / ratioPx2Pt : undefined,
                 });
                 const options: pptxgen.TextPropsOptions = {
@@ -2088,10 +2329,9 @@ export function createPresentationExporter(
                   y: el.top / ratioPx2Inch,
                   w: el.width / ratioPx2Inch,
                   h: el.height / ratioPx2Inch,
-                  fontSize: scaledShapeFontSizePt,
+                  fontSize: shapeMinFontSizePt ? Math.max(shapeFontSizePt, shapeMinFontSizePt) : shapeFontSizePt,
                   fontFace: pptxDefaultFontFace(),
                   color: '#000000',
-                  paraSpaceBefore: (el.text.paragraphSpace === undefined ? 5 : el.text.paragraphSpace) / ratioPx2Pt,
                   lineSpacingMultiple: (el.text.lineHeight ?? 1.5) / 1.25,
                   margin: insetToPptxMargin(inset),
                   valign: el.text.align
@@ -2101,8 +2341,10 @@ export function createPresentationExporter(
                 if (shapeDefaultColor) options.color = shapeDefaultColor;
                 if (el.text.defaultFontName) options.fontFace = el.text.defaultFontName;
                 if (el.text.fixedHeight) {
-                  options.vertOverflow = 'clip';
                   options.fit = 'shrink';
+                  if (shapeFitScale < 1) {
+                    options.fontScale = Math.max(1, Math.min(100, Math.round(shapeFitScale * 100)));
+                  }
                 }
                 pptxSlide.addText(textProps, options);
               }
@@ -2328,15 +2570,7 @@ export function createPresentationExporter(
               pptxSlide.addTable(tableData, options);
             } else if (el.type === 'latex') {
               const color = formatColor(el.color || '#000000').color;
-              const [naturalW, naturalH] = el.viewBox || [0, 0];
-              let paintScale = latexPaintScale(el);
-              if (naturalW > 0 && naturalH > 0 && el.width > 0 && el.height > 0) {
-                const scaleW = el.width / naturalW;
-                const scaleH = el.height / naturalH;
-                if (scaleW < scaleH) {
-                  paintScale = Math.min(scaleH, Math.sqrt(scaleW * scaleH));
-                }
-              }
+              const paintScale = latexPaintScale(el);
               const fontSizePt = LATEX_ELEMENT_FONT_SIZE * paintScale / ratioPx2Pt;
               const ommlRaw = tryLatexToOmmlSync(el.latex);
               const omml = ommlRaw ? applyOmmlRunStyle(ommlRaw, {
@@ -2344,6 +2578,7 @@ export function createPresentationExporter(
                 fontSizePt,
                 lang: language || undefined,
               }) : null;
+              const fallbackImage = await buildLatexFallbackImage(el, color, ratioPx2Inch);
               const options: pptxgen.TextPropsOptions = {
                 x: el.left / ratioPx2Inch,
                 y: el.top / ratioPx2Inch,
@@ -2356,6 +2591,8 @@ export function createPresentationExporter(
                 valign: 'middle',
                 align: 'center'
               };
+              if (el.rotate) options.rotate = el.rotate;
+              if (fallbackImage) options.fallbackImage = fallbackImage;
               if (el.link) {
                 const linkOption = getLinkOption(el.link);
                 if (linkOption) options.hyperlink = linkOption;
@@ -2367,7 +2604,12 @@ export function createPresentationExporter(
                 pptxSlide.addText([{
                   text: '',
                   options: {
-                    omml
+                    omml,
+                    ommlFallback: buildOmmlFallbackRuns(el.latex, {
+                      color,
+                      fontSize: fontSizePt,
+                      lang: language || undefined,
+                    }) as pptxgen.TextProps[],
                   }
                 }], options);
               } else {
@@ -2456,7 +2698,9 @@ export function createPresentationExporter(
           for (const font of await collectEmbeddedFonts(preparePptxFontFamilies(commands))) {
             await pptx.addFont(font);
           }
-          await preparePptxSvgPreviews(commands);
+          if (typeof Image !== 'undefined') {
+            await preparePptxSvgPreviews(commands);
+          }
           const bytes = await worker.request<ArrayBuffer>('pptx', { commands, stamp: stamp ? { watermark: stamp.watermark, images: {
             onLight: stamp.onLight,
             onDark: stamp.onDark,

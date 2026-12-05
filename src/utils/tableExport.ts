@@ -3,6 +3,7 @@ import { TABLE_PAPER } from '@/configs/table'
 import type pptxgen from 'pptxgenjs-plus'
 import { markdownMathSegments } from '@/text'
 import { applyOmmlRunStyle, stripXmlIllegalChars, tryLatexToOmmlSync, type OmmlRunStyle } from './latexToOmml'
+import { buildOmmlFallbackRuns } from './ommlFallbackRuns'
 import type { TableCell } from '@/types/slides'
 import { parseTableText } from './prosemirror/table'
 
@@ -37,9 +38,28 @@ export function richTableCellExportText(cell: TableCell, fallback: OmmlRunStyle,
       }
       if (node.type.name === 'hard_break') { runs.push({ text: '', options: { ...options, breakLine: true } }); return }
       if (node.type.name === 'math') {
-        const omml = tryLatexToOmmlSync(node.attrs.latex)
-        if (omml) options.omml = applyOmmlRunStyle(omml, { color: typeof options.color === 'string' ? options.color : fallback.color, fontSizePt: options.fontSize || fallback.fontSizePt, lang: fallback.lang })
-        runs.push({ text: omml ? '' : stripXmlIllegalChars(node.attrs.latex), options })
+        const latex = typeof node.attrs.latex === 'string' ? node.attrs.latex : ''
+        const omml = tryLatexToOmmlSync(latex)
+        if (omml) {
+          const mathColor = typeof options.color === 'string' ? options.color : fallback.color
+          const mathFontSizePt = options.fontSize || fallback.fontSizePt
+          const mathBold = options.bold ? true : fallback.bold
+          const mathItalic = options.italic ? true : fallback.italic
+          options.omml = applyOmmlRunStyle(omml, {
+            color: mathColor,
+            fontSizePt: mathFontSizePt,
+            lang: fallback.lang,
+            bold: mathBold,
+            italic: mathItalic,
+          })
+          options.ommlFallback = buildOmmlFallbackRuns(latex, {
+            color: mathColor,
+            fontSize: mathFontSizePt,
+            bold: mathBold,
+            lang: fallback.lang,
+          })
+        }
+        runs.push({ text: omml ? '' : stripXmlIllegalChars(latex), options })
       }
       else runs.push({ text: stripXmlIllegalChars(node.text || ''), options })
     })
@@ -58,7 +78,20 @@ export function tableCellExportText(text: string, style: OmmlRunStyle): string |
   return segments.flatMap((segment): pptxgen.TextProps[] => {
     if (segment.type === 'math') {
       const omml = tryLatexToOmmlSync(segment.value)
-      if (omml) return [{ text: '', options: { omml: applyOmmlRunStyle(omml, style) } }]
+      if (omml) {
+        return [{
+          text: '',
+          options: {
+            omml: applyOmmlRunStyle(omml, style),
+            ommlFallback: buildOmmlFallbackRuns(segment.value, {
+              color: style.color,
+              fontSize: style.fontSizePt,
+              bold: style.bold,
+              lang: style.lang,
+            }),
+          },
+        }]
+      }
     }
     const lines = stripXmlIllegalChars(segment.raw).split(/\r\n?|\n/)
     return lines.flatMap((line, index) => index < lines.length - 1

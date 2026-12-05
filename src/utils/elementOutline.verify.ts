@@ -12,11 +12,14 @@ const box = { width: 200, height: 100 }
 if (percentToOutlineRadius(20) !== 0.2) throw new Error('20% must store as pptxgenjs rectRadius 0.2')
 if (percentToOutlineRadius(100) !== 1) throw new Error('100% is maximum rounding')
 
-if (outlineRadiusToPptxRectRadius(0.2, box.width, box.height) !== 0.2) {
-  throw new Error('fraction radius must export as rectRadius unchanged')
+if (outlineRadiusToPptxRectRadius(0.2, box.width, box.height, 96) !== 10 / 96) {
+  throw new Error('fraction radius must export as rectRadius in inches (10px / 96)')
 }
-if (outlineRadiusToPptxRectRadius(13, box.width, box.height) !== 13 / 50) {
-  throw new Error('legacy px must export as a 0–1 fraction of half the shorter side')
+if (outlineRadiusToPptxRectRadius(13, box.width, box.height, 96) !== 13 / 96) {
+  throw new Error('legacy px must export as rectRadius in inches (13px / 96)')
+}
+if (outlineRadiusToPptxRectRadius(80, box.width, box.height, 96) !== 50 / 96) {
+  throw new Error('excessive px radius must clamp to min(w,h)/2 in inches')
 }
 
 if (resolveOutlineRadiusPx(0.2, box.width, box.height) !== 10) {
