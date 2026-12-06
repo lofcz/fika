@@ -18,28 +18,40 @@ import type { PptxExportCommand } from './pptxExportCommands';
 type AddFontOptions = Parameters<pptxgen['addFont']>[0];
 
 const FONT_FILES: Record<string, () => string> = {
+  baloo2: () => new URL('../assets/fonts/Baloo2.woff2', import.meta.url).href,
+  comfortaa: () => new URL('../assets/fonts/Comfortaa.woff2', import.meta.url).href,
   inter: () => new URL('../assets/fonts/Inter.woff2', import.meta.url).href,
   jetbrainsmono: () => new URL('../assets/fonts/JetBrainsMono.woff2', import.meta.url).href,
   lato: () => new URL('../assets/fonts/Lato.woff2', import.meta.url).href,
+  lexend: () => new URL('../assets/fonts/Lexend.woff2', import.meta.url).href,
   literata: () => new URL('../assets/fonts/Literata.woff2', import.meta.url).href,
   merriweather: () => new URL('../assets/fonts/Merriweather.woff2', import.meta.url).href,
   montserrat: () => new URL('../assets/fonts/Montserrat.woff2', import.meta.url).href,
+  nunito: () => new URL('../assets/fonts/Nunito.woff2', import.meta.url).href,
   opensans: () => new URL('../assets/fonts/OpenSans.woff2', import.meta.url).href,
+  quicksand: () => new URL('../assets/fonts/Quicksand.woff2', import.meta.url).href,
   roboto: () => new URL('../assets/fonts/Roboto.woff2', import.meta.url).href,
+  rubik: () => new URL('../assets/fonts/Rubik.woff2', import.meta.url).href,
   sourcesanspro: () => new URL('../assets/fonts/SourceSansPro.woff2', import.meta.url).href,
   sourceserif4: () => new URL('../assets/fonts/SourceSerif4.woff2', import.meta.url).href
 };
 
 /** Bundled woff2 asset file stems (no spaces). */
 const FONT_FILE_NAMES: Record<string, string> = {
+  baloo2: 'Baloo2',
+  comfortaa: 'Comfortaa',
   inter: 'Inter',
   jetbrainsmono: 'JetBrainsMono',
   lato: 'Lato',
+  lexend: 'Lexend',
   literata: 'Literata',
   merriweather: 'Merriweather',
   montserrat: 'Montserrat',
+  nunito: 'Nunito',
   opensans: 'OpenSans',
+  quicksand: 'Quicksand',
   roboto: 'Roboto',
+  rubik: 'Rubik',
   sourcesanspro: 'SourceSansPro',
   sourceserif4: 'SourceSerif4'
 };
@@ -51,14 +63,20 @@ const FONT_FILE_NAMES: Record<string, string> = {
  * resolve cleanly without PowerPoint falling back to Arial.
  */
 const FONT_FACE_NAMES: Record<string, string> = {
+  baloo2: 'Baloo 2',
+  comfortaa: 'Comfortaa',
   inter: 'Inter',
   jetbrainsmono: 'JetBrains Mono',
   lato: 'Lato',
+  lexend: 'Lexend',
   literata: 'Literata',
   merriweather: 'Merriweather',
   montserrat: 'Montserrat',
+  nunito: 'Nunito',
   opensans: 'Open Sans',
+  quicksand: 'Quicksand Medium',
   roboto: 'Roboto',
+  rubik: 'Rubik',
   sourcesanspro: 'Source Sans Pro',
   sourceserif4: 'Source Serif 4'
 };

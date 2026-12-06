@@ -1,4 +1,4 @@
-$fonts: 'SourceSerif4', 'Inter', 'JetBrainsMono', 'Literata', 'Roboto', 'OpenSans', 'Montserrat', 'SourceSansPro', 'Merriweather', 'Lato';
+$fonts: 'SourceSerif4', 'Inter', 'JetBrainsMono', 'Literata', 'Roboto', 'OpenSans', 'Montserrat', 'SourceSansPro', 'Merriweather', 'Lato', 'Baloo2', 'Comfortaa', 'Lexend', 'Nunito', 'Quicksand', 'Rubik';
 
 @each $font in $fonts {
   @font-face {

@@ -396,6 +396,12 @@ const cs_configs: NamespaceConfigsTranslation = {
     sourceSansPro: 'Source Sans Pro',
     merriweather: 'Merriweather',
     lato: 'Lato',
+    baloo2: 'Baloo 2',
+    comfortaa: 'Comfortaa',
+    lexend: 'Lexend',
+    nunito: 'Nunito',
+    quicksand: 'Quicksand',
+    rubik: 'Rubik',
   },
 }
 

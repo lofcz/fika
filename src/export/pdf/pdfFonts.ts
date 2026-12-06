@@ -12,14 +12,20 @@ export type BundledFontKey =
   | 'caladea-bold'
   | 'caladea-italic'
   | 'caladea-bolditalic'
+  | 'baloo2'
+  | 'comfortaa'
   | 'inter'
   | 'jetbrainsmono'
   | 'lato'
+  | 'lexend'
   | 'literata'
   | 'merriweather'
   | 'montserrat'
+  | 'nunito'
   | 'opensans'
+  | 'quicksand'
   | 'roboto'
+  | 'rubik'
   | 'sourcesanspro'
   | 'sourceserif4'
 
@@ -32,14 +38,20 @@ export const BUNDLED_FONT_FILES: Record<BundledFontKey, string> = {
   'caladea-bold': 'Caladea-Bold.woff2',
   'caladea-italic': 'Caladea-Italic.woff2',
   'caladea-bolditalic': 'Caladea-BoldItalic.woff2',
+  baloo2: 'Baloo2.woff2',
+  comfortaa: 'Comfortaa.woff2',
   inter: 'Inter.woff2',
   jetbrainsmono: 'JetBrainsMono.woff2',
   lato: 'Lato.woff2',
+  lexend: 'Lexend.woff2',
   literata: 'Literata.woff2',
   merriweather: 'Merriweather.woff2',
   montserrat: 'Montserrat.woff2',
+  nunito: 'Nunito.woff2',
   opensans: 'OpenSans.woff2',
+  quicksand: 'Quicksand.woff2',
   roboto: 'Roboto.woff2',
+  rubik: 'Rubik.woff2',
   sourcesanspro: 'SourceSansPro.woff2',
   sourceserif4: 'SourceSerif4.woff2',
 }
@@ -53,14 +65,20 @@ const BUNDLED_FONT_URLS: Record<BundledFontKey, () => string> = {
   'caladea-bold': () => new URL('../../assets/fonts/Caladea-Bold.woff2', import.meta.url).href,
   'caladea-italic': () => new URL('../../assets/fonts/Caladea-Italic.woff2', import.meta.url).href,
   'caladea-bolditalic': () => new URL('../../assets/fonts/Caladea-BoldItalic.woff2', import.meta.url).href,
+  baloo2: () => new URL('../../assets/fonts/Baloo2.woff2', import.meta.url).href,
+  comfortaa: () => new URL('../../assets/fonts/Comfortaa.woff2', import.meta.url).href,
   inter: () => new URL('../../assets/fonts/Inter.woff2', import.meta.url).href,
   jetbrainsmono: () => new URL('../../assets/fonts/JetBrainsMono.woff2', import.meta.url).href,
   lato: () => new URL('../../assets/fonts/Lato.woff2', import.meta.url).href,
+  lexend: () => new URL('../../assets/fonts/Lexend.woff2', import.meta.url).href,
   literata: () => new URL('../../assets/fonts/Literata.woff2', import.meta.url).href,
   merriweather: () => new URL('../../assets/fonts/Merriweather.woff2', import.meta.url).href,
   montserrat: () => new URL('../../assets/fonts/Montserrat.woff2', import.meta.url).href,
+  nunito: () => new URL('../../assets/fonts/Nunito.woff2', import.meta.url).href,
   opensans: () => new URL('../../assets/fonts/OpenSans.woff2', import.meta.url).href,
+  quicksand: () => new URL('../../assets/fonts/Quicksand.woff2', import.meta.url).href,
   roboto: () => new URL('../../assets/fonts/Roboto.woff2', import.meta.url).href,
+  rubik: () => new URL('../../assets/fonts/Rubik.woff2', import.meta.url).href,
   sourcesanspro: () => new URL('../../assets/fonts/SourceSansPro.woff2', import.meta.url).href,
   sourceserif4: () => new URL('../../assets/fonts/SourceSerif4.woff2', import.meta.url).href,
 }
@@ -76,6 +94,8 @@ const normalizeFontToken = (raw: string): string => (
 )
 
 const FAMILY_TO_SINGLE_WEIGHT: Record<string, BundledFontKey> = {
+  baloo2: 'baloo2',
+  comfortaa: 'comfortaa',
   inter: 'inter',
   jetbrainsmono: 'jetbrainsmono',
   consolas: 'jetbrainsmono',
@@ -87,6 +107,7 @@ const FAMILY_TO_SINGLE_WEIGHT: Record<string, BundledFontKey> = {
   'ui-monospace': 'jetbrainsmono',
   monospace: 'jetbrainsmono',
   lato: 'lato',
+  lexend: 'lexend',
   literata: 'literata',
   georgia: 'literata',
   palatino: 'literata',
@@ -95,8 +116,12 @@ const FAMILY_TO_SINGLE_WEIGHT: Record<string, BundledFontKey> = {
   bookantiqua: 'literata',
   merriweather: 'merriweather',
   montserrat: 'montserrat',
+  nunito: 'nunito',
   opensans: 'opensans',
+  quicksand: 'quicksand',
+  quicksandmedium: 'quicksand',
   roboto: 'roboto',
+  rubik: 'rubik',
   sourcesanspro: 'sourcesanspro',
   sourcesans3: 'sourcesanspro',
   sourceserif4: 'sourceserif4',

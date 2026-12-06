@@ -79,7 +79,7 @@ describe('native vector / editable-text PDF export', () => {
     expect(resolvePdfFontSpec('NonExistentCustomFont', false, true)).toEqual({ key: 'carlito-italic', syntheticBold: false, syntheticItalic: false })
   })
 
-  it('embeds all 18 bundled fonts with Czech, Slovak, Polish diacritics and math fallback symbols', async () => {
+  it('embeds all 24 bundled fonts with Czech, Slovak, Polish diacritics and math fallback symbols', async () => {
     const pangram = 'Příliš žluťoučký kůň úpěl ďábelské ódy — ľĺŕôä — ąęćłńśźż — 3,14 ± 0,5'
     const mathSymbols = '≠ ≤ ≥ ≈ ∞ π ° − – — √ „“‚‘'
     const families = [
@@ -97,6 +97,12 @@ describe('native vector / editable-text PDF export', () => {
       'Roboto',
       'SourceSansPro',
       'SourceSerif4',
+      'Baloo2',
+      'Comfortaa',
+      'Lexend',
+      'Nunito',
+      'Quicksand',
+      'Rubik',
       'Georgia',
       'Times New Roman',
     ]
@@ -110,13 +116,13 @@ describe('native vector / editable-text PDF export', () => {
           id: `txt-${i}`,
           type: 'text' as const,
           left: 20,
-          top: 8 + i * 38,
+          top: 8 + i * 28,
           width: 1240,
-          height: 34,
+          height: 26,
           rotate: 0,
           defaultFontName: family,
           defaultColor: '#111827',
-          content: `<p style="font-size:15px;font-family:${family}">${i === 1 || i === 3 ? '<strong><em>' : ''}${family}: ${pangram}${i === 1 || i === 3 ? '</em></strong>' : ''}</p>`,
+          content: `<p style="font-size:13px;font-family:${family}">${i === 1 || i === 3 ? '<strong><em>' : ''}${family}: ${pangram}${i === 1 || i === 3 ? '</em></strong>' : ''}</p>`,
         })),
         {
           id: 'txt-fallback-math',
@@ -151,7 +157,7 @@ describe('native vector / editable-text PDF export', () => {
     expect(extracted).toContain('≠')
     expect(extracted).toContain('≤')
     expect(extracted).toContain('√')
-    expect(Object.keys(BUNDLED_FONT_FILES).length).toBe(18)
+    expect(Object.keys(BUNDLED_FONT_FILES).length).toBe(24)
   })
 
   it('renders vector shapes, gradients, arrows, tables (colspan/rowspan), code, links, opacity, rotation, clips, math, metadata & watermark', async () => {

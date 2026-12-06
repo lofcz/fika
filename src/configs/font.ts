@@ -26,7 +26,7 @@ export function stepFontSize(size: number, direction: 1 | -1, min = FONT_SIZE_MI
 export function fontSizeToPx(size: number): string {
   return `${clampFontSize(size)}px`;
 }
-export const FONT_VALUES = ['', 'Aptos', 'Calibri', 'Cambria', 'Arial', 'Georgia', 'Times New Roman', 'Consolas', 'SourceSerif4', 'JetBrainsMono', 'Literata', 'Inter', 'Roboto', 'OpenSans', 'Montserrat', 'SourceSansPro', 'Merriweather', 'Lato'] as const;
+export const FONT_VALUES = ['', 'Aptos', 'Calibri', 'Cambria', 'Arial', 'Georgia', 'Times New Roman', 'Consolas', 'SourceSerif4', 'JetBrainsMono', 'Literata', 'Inter', 'Roboto', 'OpenSans', 'Montserrat', 'SourceSansPro', 'Merriweather', 'Lato', 'Baloo2', 'Comfortaa', 'Lexend', 'Nunito', 'Quicksand', 'Rubik'] as const;
 export interface FontOption {
   label: string;
   value: string;
@@ -93,6 +93,24 @@ export function getFonts(): FontOption[] {
   }, {
     label: f.lato(),
     value: 'Lato'
+  }, {
+    label: f.baloo2(),
+    value: 'Baloo2'
+  }, {
+    label: f.comfortaa(),
+    value: 'Comfortaa'
+  }, {
+    label: f.lexend(),
+    value: 'Lexend'
+  }, {
+    label: f.nunito(),
+    value: 'Nunito'
+  }, {
+    label: f.quicksand(),
+    value: 'Quicksand'
+  }, {
+    label: f.rubik(),
+    value: 'Rubik'
   }];
 }
 export function useFonts() {

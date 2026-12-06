@@ -2196,6 +2196,30 @@ export type NamespaceConfigsTranslation = {
 		 * L​a​t​o
 		 */
 		lato: string
+		/**
+		 * B​a​l​o​o​ ​2
+		 */
+		baloo2: string
+		/**
+		 * C​o​m​f​o​r​t​a​a
+		 */
+		comfortaa: string
+		/**
+		 * L​e​x​e​n​d
+		 */
+		lexend: string
+		/**
+		 * N​u​n​i​t​o
+		 */
+		nunito: string
+		/**
+		 * Q​u​i​c​k​s​a​n​d
+		 */
+		quicksand: string
+		/**
+		 * R​u​b​i​k
+		 */
+		rubik: string
 	}
 }
 
@@ -8374,6 +8398,30 @@ export type TranslationFunctions = {
 			 * Lato
 			 */
 			lato: () => LocalizedString
+			/**
+			 * Baloo 2
+			 */
+			baloo2: () => LocalizedString
+			/**
+			 * Comfortaa
+			 */
+			comfortaa: () => LocalizedString
+			/**
+			 * Lexend
+			 */
+			lexend: () => LocalizedString
+			/**
+			 * Nunito
+			 */
+			nunito: () => LocalizedString
+			/**
+			 * Quicksand
+			 */
+			quicksand: () => LocalizedString
+			/**
+			 * Rubik
+			 */
+			rubik: () => LocalizedString
 		}
 	}
 	editor: {
