@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { bundleEntry } from './lib/bundle-ts-entry.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const {
@@ -7,7 +8,7 @@ const {
   PPTX_PX_PER_POINT,
   getPPTXImportScale,
   getPPTXImageCrop,
-} = await import(pathToFileURL(join(root, 'src/utils/pptxUnit.ts')).href)
+} = await bundleEntry(root, 'src/utils/pptxUnit.ts', 'pptxUnit.mjs')
 
 const failures = []
 function assert(condition, message) {
@@ -20,10 +21,10 @@ assert(getPPTXImportScale(720) === PPTX_PX_PER_POINT, 'default import scale is p
 assert(getPPTXImportScale(720, 1000) === 1000 / 720, 'append/fixed viewport scale')
 
 const crop = getPPTXImageCrop(200, 100, [[10, 20], [90, 80]], 96)
-assert(Math.abs(crop.imageWidth - (200 / 0.8 / 96)) < 1e-9, 'crop imageWidth')
-assert(Math.abs(crop.imageHeight - (100 / 0.6 / 96)) < 1e-9, 'crop imageHeight')
-assert(Math.abs(crop.sizing.x - 0.1 * crop.imageWidth) < 1e-9, 'crop sizing.x')
-assert(Math.abs(crop.sizing.w - 0.8 * crop.imageWidth) < 1e-9, 'crop sizing.w')
+assert(crop.imageWidth === 200 / 96, 'crop retains the element width')
+assert(crop.imageHeight === 100 / 96, 'crop retains the element height')
+assert(crop.crop.l === 10 && crop.crop.r === 10, 'horizontal crop uses percentages')
+assert(crop.crop.t === 20 && crop.crop.b === 20, 'vertical crop uses percentages')
 
 if (failures.length) {
   console.error('pptxUnit checks failed:\n' + failures.map(f => ` - ${f}`).join('\n'))

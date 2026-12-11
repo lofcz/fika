@@ -227,8 +227,14 @@ try {
     window.__FIKA_SLIDES__.getState().updateSlideIndex(1)
   })
   await sleep(400)
-  await focusElement('title', null, true)
-  await sleep(300)
+  const titleId = await page.evaluate(() => {
+    const st = window.__FIKA_SLIDES__.getState()
+    return st.slides[st.slideIndex].elements.find(el => el.type === 'text' && el.textType === 'title').id
+  })
+  const title = page.locator(`#editable-element-${titleId} .ProseMirror`)
+  const titleBox = await title.boundingBox()
+  await page.mouse.dblclick(titleBox.x + titleBox.width / 2, titleBox.y + titleBox.height / 2)
+  await page.waitForFunction(id => document.getElementById(`editable-element-${id}`)?.contains(document.activeElement), titleId)
   const clipWatch = await page.evaluate(() => {
     const st = window.__FIKA_SLIDES__.getState()
     const el = st.slides[st.slideIndex].elements.find(e => e.type === 'text' && e.textType === 'title')
@@ -248,17 +254,11 @@ try {
     return true
   })
   if (clipWatch) {
-    await page.evaluate(() => {
-      const st = window.__FIKA_SLIDES__.getState()
-      const el = st.slides[st.slideIndex].elements.find(e => e.type === 'text' && e.textType === 'title')
-      const pm = document.getElementById(`editable-element-${el.id}`)?.querySelector('.ProseMirror')
-      const view = pm?.__pmView
-      if (view) view.focus()
-    })
     await page.keyboard.press('End')
     await page.keyboard.press('Enter')
     await page.keyboard.type('další řádek za titulkem', { delay: 4 })
     await sleep(700)
+    rec('new line was typed into the active title', (await title.innerText()).includes('další řádek za titulkem'))
     const clip = await page.evaluate(() => {
       const worst = window.__clipLog.reduce((a, b) => (b > (a ?? -1e9) ? b : a), null)
       return { worst, clippedFrames: window.__clipLog.filter(x => x > 0.5).length, total: window.__clipLog.length }

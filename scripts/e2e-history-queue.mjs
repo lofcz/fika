@@ -52,7 +52,8 @@ try {
     await Promise.all([history.unDo(), history.unDo()])
     const baseline = slides.getState().title
     const saves = []
-    for (let i = 1; i <= 25; i++) {
+    // The 31st snapshot (baseline plus 30 edits) triggers the history fold.
+    for (let i = 1; i <= 30; i++) {
       slides.getState().setSlides([{ id: `slide-${i}`, elements: [] }])
       slides.getState().setTitle(`Edit ${i}`)
       saves.push(history.addSnapshot())
@@ -75,8 +76,8 @@ try {
   })
   assert.deepEqual(branching, {
     baseline: 'Initial', length: 20,
-    oldest: { title: 'Edit 6', slide: 'slide-6' },
-    latest: { title: 'Edit 25', slide: 'slide-25' },
+    oldest: { title: 'Edit 11', slide: 'slide-11' },
+    latest: { title: 'Edit 30', slide: 'slide-30' },
     resetTitle: 'New document',
   }, 'History branching, retention, and document resets preserve slide data and metadata')
   console.log('PASS concurrent undo, history branching, retention, and reset ordering')

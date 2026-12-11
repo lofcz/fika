@@ -6,16 +6,10 @@
  *
  * Starts `npm run dev` on :5173 if it is not already up.
  */
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { ensureDevServer } from './lib/dev-server.mjs'
 import { chromium } from 'playwright'
 import { RIZIKA_PPTX } from '../tests/fixtures/paths.mjs'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-
-const DEV_URL = 'http://127.0.0.1:5173/'
 const SAMPLE = RIZIKA_PPTX
 const CLIP_TOL = 1.5
 const JUMP_TOL = 2
@@ -29,19 +23,6 @@ function assert(condition, message) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-
-async function waitForDev(timeoutMs = 60000) {
-  const start = Date.now()
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(DEV_URL)
-      if (res.ok) return true
-    }
-    catch {  }
-    await sleep(400)
-  }
-  return false
-}
 
 const LIST_CSS = `
   * { box-sizing: border-box; }
@@ -218,235 +199,127 @@ async function runIsolated(browser) {
   console.log('isolated layout cases passed')
 }
 
-async function runApp(browser) {
+async function runApp(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
-  page.setDefaultTimeout(30000)
-  await page.goto(DEV_URL, { waitUntil: 'networkidle', timeout: 60000 })
-  await page.waitForSelector('#app', { timeout: 30000 })
-  await sleep(1200)
-
-  const injected = await page.evaluate(async ({ overflowHtml, shortHtml }) => {
-    const slidesMod = await import('/src/store/slides.ts')
-    const slides = slidesMod.useSlidesStore.getState()
-      const overflow = {
-        id: 'e2e-fit-overflow',
-        type: 'text',
-        left: 40,
-        top: 40,
-        width: 720,
-        height: 260,
-        rotate: 0,
-        content: overflowHtml,
-        defaultFontName: 'Arial',
-        defaultColor: '#111111',
-        fill: '#ffffff',
-        fixedHeight: true,
-        lineHeight: 0.86,
-        paragraphSpace: 13,
-        inset: [8, 8, 8, 8],
-      }
-      const short = {
-        id: 'e2e-fit-short',
-        type: 'text',
-        left: 40,
-        top: 320,
-        width: 400,
-        height: 220,
-        rotate: 0,
-        content: shortHtml,
-        defaultFontName: 'Arial',
-        defaultColor: '#111111',
-        fill: '#ffffff',
-        fixedHeight: true,
-        lineHeight: 1.2,
-        paragraphSpace: 8,
-        inset: [8, 8, 8, 8],
-      }
-      const auto = {
-        id: 'e2e-fit-auto',
-        type: 'text',
-        left: 460,
-        top: 320,
-        width: 300,
-        height: 80,
-        rotate: 0,
-        content: shortHtml,
-        defaultFontName: 'Arial',
-        defaultColor: '#111111',
-        fill: '#ffffff',
-        fixedHeight: false,
-        lineHeight: 1.2,
-        paragraphSpace: 8,
-        inset: [8, 8, 8, 8],
-      }
-      slides.addElement([overflow, short, auto])
-      return { ok: true, slide: slides.slideIndex }
+  await page.goto(url + '?locale=en', { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => window.__FIKA_SNAPSHOT__?.getState().snapshotCursor >= 0)
+  await page.evaluate(({ overflowHtml, shortHtml }) => {
+    const slides = window.__FIKA_SLIDES__.getState()
+    const overflow = {
+      id: 'e2e-fit-overflow',
+      type: 'text',
+      left: 40,
+      top: 40,
+      width: 720,
+      height: 260,
+      rotate: 0,
+      content: overflowHtml,
+      defaultFontName: 'Arial',
+      defaultColor: '#111111',
+      fill: '#ffffff',
+      fixedHeight: true,
+      lineHeight: 0.86,
+      paragraphSpace: 13,
+      inset: [8, 8, 8, 8],
+    }
+    const short = {
+      id: 'e2e-fit-short',
+      type: 'text',
+      left: 40,
+      top: 320,
+      width: 400,
+      height: 220,
+      rotate: 0,
+      content: shortHtml,
+      defaultFontName: 'Arial',
+      defaultColor: '#111111',
+      fill: '#ffffff',
+      fixedHeight: true,
+      lineHeight: 1.2,
+      paragraphSpace: 8,
+      inset: [8, 8, 8, 8],
+    }
+    const auto = {
+      id: 'e2e-fit-auto',
+      type: 'text',
+      left: 460,
+      top: 320,
+      width: 300,
+      height: 80,
+      rotate: 0,
+      content: shortHtml,
+      defaultFontName: 'Arial',
+      defaultColor: '#111111',
+      fill: '#ffffff',
+      fixedHeight: false,
+      lineHeight: 1.2,
+      paragraphSpace: 8,
+      inset: [8, 8, 8, 8],
+    }
+    slides.setSlides([{ id: 'test-fit', elements: [overflow, short, auto] }])
   }, {
     overflowHtml: listHtml(OBS_AH_ITEMS, 32),
     shortHtml: listHtml(['MARS', 'Enlist'], 22),
   })
-  assert(injected?.ok, `inject elements failed: ${JSON.stringify(injected)}`)
-  await page.waitForSelector('#editable-element-e2e-fit-overflow [data-text-fit-host]', { timeout: 15000 })
-  await sleep(400)
 
-  const appMetrics = await page.evaluate(() => {
-    const read = id => {
-      const root = document.querySelector(`#editable-element-${id}`)
-      const box = root?.querySelector('.element-content')
-      const host = root?.querySelector('[data-text-fit-host]')
-      const content = host?.querySelector('.ProseMirror, .ProseMirror-static, .prosemirror-editor')
-      if (!root || !box || !host || !content) return { missing: true, id }
-      const zoom = parseFloat(getComputedStyle(host).zoom) || 1
-      const prev = host.style.zoom
-      host.style.zoom = '1'
-      const natural = Math.max(content.scrollHeight, content.offsetHeight)
-      host.style.zoom = prev
+  // Fika scales the rendered font sizes. Measure the live text block and
+  // its inner box at the same canvas scale, without changing either one.
+  const read = async root => {
+    await root.locator('.ProseMirror').waitFor({ state: 'visible' })
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(400)
+    return root.evaluate(el => {
+      const box = el.querySelector('[data-live-box]')
+      const host = box.querySelector('[data-text-fit-host]')
+      const content = host.querySelector('.ProseMirror')
+      const scale = parseFloat(getComputedStyle(host).getPropertyValue('--text-fit-scale')) || 1
       const cs = getComputedStyle(box)
-      const innerHeight = box.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)
-      const visual = natural * zoom
-      return {
-        id,
-        zoom,
-        natural,
-        innerHeight,
-        visual,
-        overflow: visual - innerHeight,
-        lastText: (content.textContent || '').trim().slice(-50),
-      }
-    }
-    return {
-      overflow: read('e2e-fit-overflow'),
-      short: read('e2e-fit-short'),
-      auto: read('e2e-fit-auto'),
-    }
-  })
-
-  assert(!appMetrics.overflow.missing, 'overflow box missing in editor')
-  assert(appMetrics.overflow.overflow <= 2, `editor overflow clipped by ${appMetrics.overflow.overflow?.toFixed?.(2)}px (${appMetrics.overflow.lastText})`)
-  assert(appMetrics.overflow.zoom < 0.999, `editor overflow must zoom, got ${appMetrics.overflow.zoom}`)
-  assert(appMetrics.overflow.overflow >= -20, `editor overflow over-shrunk by ${(-appMetrics.overflow.overflow).toFixed(2)}px`)
-
-  assert(!appMetrics.short.missing, 'short box missing in editor')
-  assert(appMetrics.short.overflow <= 2, `editor short list clipped by ${appMetrics.short.overflow?.toFixed?.(2)}px`)
-  assert(Math.abs(appMetrics.short.zoom - 1) < 0.02, `short box should stay ~100%, got ${appMetrics.short.zoom}`)
-
-  assert(!appMetrics.auto.missing, 'auto-height box missing in editor')
-  assert(appMetrics.auto.overflow <= 2, `auto-height last line clipped by ${appMetrics.auto.overflow?.toFixed?.(2)}px`)
-
-  console.log(`editor overflow: zoom=${appMetrics.overflow.zoom} overflow=${appMetrics.overflow.overflow.toFixed(2)}px natural=${appMetrics.overflow.natural} inner=${appMetrics.overflow.innerHeight}`)
-  const before = appMetrics.overflow
-  await page.locator('#editable-element-e2e-fit-overflow').click({ force: true, position: { x: 24, y: 24 } })
-  await sleep(400)
-  const afterClick = await page.evaluate(() => {
-    const root = document.querySelector('#editable-element-e2e-fit-overflow')
-    const box = root.querySelector('.element-content')
-    const host = root.querySelector('[data-text-fit-host]')
-    const content = host.querySelector('.ProseMirror, .ProseMirror-static, .prosemirror-editor')
-    const zoom = parseFloat(getComputedStyle(host).zoom) || 1
-    const prev = host.style.zoom
-    host.style.zoom = '1'
-    const natural = Math.max(content.scrollHeight, content.offsetHeight)
-    host.style.zoom = prev
-    const cs = getComputedStyle(box)
-    const innerHeight = box.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)
-    return { zoom, natural, innerHeight, visual: natural * zoom, overflow: natural * zoom - innerHeight }
-  })
-  assert(Math.abs(afterClick.zoom - before.zoom) < 0.01, `editor click changed zoom ${before.zoom} → ${afterClick.zoom}`)
-  assert(Math.abs(afterClick.overflow - before.overflow) <= 4, `editor click changed overflow ${before.overflow.toFixed(2)} → ${afterClick.overflow.toFixed(2)}`)
-  assert(afterClick.overflow <= 2, `editor still clipped after click by ${afterClick.overflow.toFixed(2)}px`)
-
-  if (!existsSync(SAMPLE)) {
-    throw new Error(`Missing fixture: ${SAMPLE}`)
+      const innerHeight = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
+      const height = Math.max(content.scrollHeight, content.offsetHeight)
+      return { scale, height, overflow: height - innerHeight, items: content.querySelectorAll('li').length }
+    })
   }
-  {
-    const { copyFileSync, unlinkSync, mkdirSync } = await import('node:fs')
-    const publicCopy = join(root, 'public', '_e2e-text-fit.pptx')
-    copyFileSync(SAMPLE, publicCopy)
-    try {
-    const imported = await page.evaluate(async () => {
-      const [{ getImportApi }, slidesMod] = await Promise.all([
-        import('/src/hooks/useImport.ts'),
-        import('/src/store/slides.ts'),
-      ])
-      const resp = await fetch('/_e2e-text-fit.pptx')
-      const buf = await resp.arrayBuffer()
-      const file = new File([buf], 'rizika.pptx', {
-        type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      })
-      const { importPPTXFile } = getImportApi()
-      const ok = await importPPTXFile([file], { cover: true, fixedViewport: false })
-      const slidesStore = slidesMod.useSlidesStore.getState()
-      slidesStore.updateSlideIndex(1)
-      return { ok, slides: slidesStore.slides.length, title: slidesStore.slides[1]?.elements?.find(el => el.type === 'text')?.content?.slice(0, 40) }
-    })
-    assert(imported?.ok, `pptx import failed: ${JSON.stringify(imported)}`)
-    await sleep(800)
-    const obsah = await page.evaluate(() => {
-      const boxes = [...document.querySelectorAll('.editable-element-text')]
-      const body = boxes.find(box => (box.querySelectorAll('li').length >= 8))
-      if (!body) return { missing: true, counts: boxes.map(b => b.querySelectorAll('li').length) }
-      const box = body.querySelector('.element-content')
-      const host = body.querySelector('[data-text-fit-host]')
-      const content = host?.querySelector('.ProseMirror, .ProseMirror-static, .prosemirror-editor')
-      if (!box || !host || !content) return { missing: true }
-      const zoom = parseFloat(getComputedStyle(host).zoom) || 1
-      const prev = host.style.zoom
-      host.style.zoom = '1'
-      const natural = Math.max(content.scrollHeight, content.offsetHeight)
-      host.style.zoom = prev
-      const cs = getComputedStyle(box)
-      const innerHeight = box.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)
-      const last = body.querySelector('li:last-child')
-      return {
-        missing: false,
-        zoom,
-        natural,
-        innerHeight,
-        overflow: natural * zoom - innerHeight,
-        lastText: (last?.textContent || '').trim().slice(0, 80),
-        liCount: body.querySelectorAll('li').length,
+  const checkSelection = async (root, before) => {
+    const point = await root.locator('.ProseMirror').evaluate(content => {
+      const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      while (walker.nextNode()) {
+        if (!walker.currentNode.textContent.trim()) continue
+        range.selectNodeContents(walker.currentNode)
+        const rect = range.getClientRects()[0]
+        if (rect?.width) return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
       }
+      throw new Error('No text to select')
     })
-    assert(!obsah.missing, `Obsah body list not found (li counts ${JSON.stringify(obsah.counts)})`)
-    assert(obsah.liCount >= 8, `Obsah should have many bullets, got ${obsah.liCount}`)
-    assert(obsah.overflow <= 2, `Obsah clipped by ${obsah.overflow.toFixed(2)}px (${obsah.lastText})`)
-    assert(obsah.zoom < 0.999 || obsah.overflow <= 2, 'Obsah either fits at 100% or must shrink')
-    if (obsah.zoom < 0.999) {
-      assert(obsah.overflow >= -20, `Obsah over-shrunk by ${(-obsah.overflow).toFixed(2)}px`)
-    }
-
-    const obsahBox = page.locator('.editable-element-text').filter({ has: page.locator('li') })
-    await obsahBox.first().click({ force: true, position: { x: 24, y: 24 } })
-    await sleep(400)
-    const obsahAfter = await page.evaluate(() => {
-      const boxes = [...document.querySelectorAll('.editable-element-text')]
-      const body = boxes.find(box => (box.querySelectorAll('li').length >= 8))
-      const box = body.querySelector('.element-content')
-      const host = body.querySelector('[data-text-fit-host]')
-      const content = host.querySelector('.ProseMirror, .ProseMirror-static, .prosemirror-editor')
-      const zoom = parseFloat(getComputedStyle(host).zoom) || 1
-      const prev = host.style.zoom
-      host.style.zoom = '1'
-      const natural = Math.max(content.scrollHeight, content.offsetHeight)
-      host.style.zoom = prev
-      const cs = getComputedStyle(box)
-      const innerHeight = box.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)
-      return { zoom, overflow: natural * zoom - innerHeight }
-    })
-    assert(Math.abs(obsahAfter.zoom - obsah.zoom) < 0.01, `Obsah click changed zoom ${obsah.zoom} → ${obsahAfter.zoom}`)
-    assert(Math.abs(obsahAfter.overflow - obsah.overflow) <= 4, `Obsah click changed overflow ${obsah.overflow.toFixed(2)} → ${obsahAfter.overflow.toFixed(2)}`)
-    assert(obsahAfter.overflow <= 2, `Obsah still clipped after click by ${obsahAfter.overflow.toFixed(2)}px`)
-    console.log(`Obsah: zoom=${obsah.zoom} overflow=${obsah.overflow.toFixed(2)}px items=${obsah.liCount}`)
-    const shotDir = join(root, 'scripts', 'e2e-text-fit-out')
-    mkdirSync(shotDir, { recursive: true })
-    const bodyHandle = await page.locator('.editable-element-text').filter({ has: page.locator('li') }).first()
-    await bodyHandle.screenshot({ path: join(shotDir, 'obsah-body.png') })
-    await page.screenshot({ path: join(shotDir, 'obsah-slide.png') })
-    }
-    finally {
-      try { unlinkSync(publicCopy) } catch {  }
-    }
+    await page.mouse.dblclick(point.x, point.y)
+    await root.locator('.ProseMirror-focused').waitFor({ state: 'visible', timeout: 5000 })
+    const after = await read(root)
+    assert(Math.abs(after.scale - before.scale) < 0.01, `click changed scale ${before.scale} → ${after.scale}`)
+    assert(Math.abs(after.overflow - before.overflow) <= 4, `click changed overflow ${before.overflow} → ${after.overflow}`)
+    assert(after.overflow <= 2, `text still clipped after click by ${after.overflow}px`)
+    await page.keyboard.press('Escape')
   }
+  const overflowBox = page.locator('#editable-element-e2e-fit-overflow')
+  const overflow = await read(overflowBox)
+  const short = await read(page.locator('#editable-element-e2e-fit-short'))
+  const auto = await read(page.locator('#editable-element-e2e-fit-auto'))
+  assert(overflow.overflow <= 2, `editor overflow clipped by ${overflow.overflow}px`)
+  assert(overflow.scale < 0.999, `editor overflow must shrink, got ${overflow.scale}`)
+  assert(overflow.overflow >= -20, `editor overflow over-shrunk by ${-overflow.overflow}px`)
+  assert(short.overflow <= 2, `editor short list clipped by ${short.overflow}px`)
+  assert(Math.abs(short.scale - 1) < 0.02, `short box should stay at 100%, got ${short.scale}`)
+  assert(auto.overflow <= 2, `auto-height last line clipped by ${auto.overflow}px`)
+  await checkSelection(overflowBox, overflow)
+
+  await page.locator('input[type=file]').setInputFiles(SAMPLE)
+  await page.waitForFunction(() => window.__FIKA_SLIDES__.getState().slides.length > 1)
+  await page.locator('.thumbnail-item').nth(1).click()
+  const body = page.locator('[id^="editable-element-"]').filter({ has: page.locator('li:nth-of-type(8)') }).first()
+  const imported = await read(body)
+  assert(imported.items >= 8, `Expected at least 8 imported bullets, got ${imported.items}`)
+  assert(imported.overflow <= 2, `Imported list clipped by ${imported.overflow}px`)
+  if (imported.scale < 0.999) assert(imported.overflow >= -20, `Imported list over-shrunk by ${-imported.overflow}px`)
+  await checkSelection(body, imported)
 
   await page.close()
   console.log('editor cases passed')
@@ -457,13 +330,9 @@ let child = null
 try {
   await runIsolated(browser)
 
-  let serverReady = await waitForDev(1500)
-  if (!serverReady) {
-    child = spawn('npm', ['run', 'dev'], { cwd: root, shell: true, stdio: 'pipe' })
-    serverReady = await waitForDev(90000)
-    if (!serverReady) throw new Error('dev server did not start on http://127.0.0.1:5173/')
-  }
-  await runApp(browser)
+  const server = await ensureDevServer()
+  child = server.child
+  await runApp(browser, server.url)
 }
 finally {
   await browser.close()

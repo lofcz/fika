@@ -19,6 +19,23 @@ export const resolveAlias: Record<string, string> = {
 const variableScss = path.resolve(srcDir, 'assets/styles/variable.scss').replace(/\\/g, '/')
 const mixinScss = path.resolve(srcDir, 'assets/styles/mixin.scss').replace(/\\/g, '/')
 
+export function sharedSass() {
+  return pluginSass({
+    sassLoaderOptions(config) {
+      config.additionalData = (content: string, loaderContext: { resourcePath?: string }) => {
+        const filename = loaderContext.resourcePath || ''
+        if (filename.includes('variable.scss') || filename.includes('mixin.scss')) {
+          return content
+        }
+        return `
+          @use '${variableScss}' as *;
+          @use '${mixinScss}' as *;
+        ${content}`
+      }
+    },
+  })
+}
+
 export function sharedPlugins() {
   return [
     pluginReact({
@@ -26,20 +43,7 @@ export function sharedPlugins() {
         target: '19',
       },
     }),
-    pluginSass({
-      sassLoaderOptions(config) {
-        config.additionalData = (content: string, loaderContext: { resourcePath?: string }) => {
-          const filename = loaderContext.resourcePath || ''
-          if (filename.includes('variable.scss') || filename.includes('mixin.scss')) {
-            return content
-          }
-          return `
-            @use '${variableScss}' as *;
-            @use '${mixinScss}' as *;
-          ${content}`
-        }
-      },
-    }),
+    sharedSass(),
     pluginNodePolyfill({
       include: ['buffer', 'events', 'stream', 'util', 'process', 'path', 'fs'],
       globals: {
