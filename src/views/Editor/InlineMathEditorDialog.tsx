@@ -18,101 +18,78 @@ type MathField = HTMLElement & {
 
 const InlineMathEditorDialog = memo(({ request }: { request?: { seq: number; payload: OpenInlineMathPayload } }) => {
   const { LL } = useI18nContext()
-  const [visible, setVisible] = useState(false)
-  const fieldHostRef = useRef<HTMLDivElement | null>(null)
-  const [fieldReady, setFieldReady] = useState(false)
   const [editing, setEditing] = useState<OpenInlineMathPayload | null>(null)
-  const mathFieldRef = useRef<MathField | null>(null)
+  const [host, setHost] = useState<HTMLDivElement | null>(null)
+  const [mathField, setMathField] = useState<MathField | null>(null)
   const handledSeqRef = useRef(0)
 
-  const destroyField = () => {
-    const mathField = mathFieldRef.current
-    if (mathField && mathField.parentElement) mathField.parentElement.removeChild(mathField)
-    mathFieldRef.current = null
-  }
-
-  const mountField = useCallback(async (latex: string) => {
-    await ensureMathliveReady()
-    dockMathVirtualKeyboard()
-    let host: HTMLElement | null = null
-    for (let i = 0; i < 8; i++) {
-      host = fieldHostRef.current
-      if (host) break
-      await Promise.resolve()
+  // The dialog mounts its children on first open. Tie the field to that DOM
+  // node and the current request, including when MathLive is already loaded.
+  useEffect(() => {
+    if (!host || !editing) return
+    let cancelled = false
+    let frame = 0
+    let field: MathField | undefined
+    void ensureMathliveReady().then(() => {
+      if (cancelled) return
+      dockMathVirtualKeyboard()
+      field = document.createElement('math-field') as MathField
+      field.setAttribute('math-virtual-keyboard-policy', 'sandboxed')
+      field.value = editing.latex
+      host.appendChild(field)
+      setMathField(field)
+      frame = requestAnimationFrame(() => field?.focus())
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+      field?.remove()
+      setMathField(null)
     }
-    if (!host) return
-    destroyField()
-    const field = document.createElement('math-field') as MathField
-    field.setAttribute('math-virtual-keyboard-policy', 'sandboxed')
-    field.value = latex
-    host.appendChild(field)
-    mathFieldRef.current = field
-    setFieldReady(true)
-    requestAnimationFrame(() => field.focus())
-  }, [])
+  }, [editing, host])
 
-  const openEditor = useCallback((payload: OpenInlineMathPayload) => {
-    setEditing(payload)
-    setVisible(true)
-    void mountField(payload.latex)
-  }, [mountField])
-
+  const close = useCallback(() => setEditing(null), [])
   const confirm = useCallback(() => {
-    const target = editing
-    const mathField = mathFieldRef.current
-    if (!target || !mathField) return
+    if (!editing || !mathField) return
     const latex = (mathField.getValue ? mathField.getValue('latex') : mathField.value).trim()
     if (!latex) {
       message.error(LL.components.inlineMathEditor.empty())
       return
     }
     emitter.emit(EmitterEvents.APPLY_INLINE_MATH, {
-      elementId: target.elementId,
-      cellId: target.cellId,
-      pos: target.pos,
+      elementId: editing.elementId,
+      cellId: editing.cellId,
+      pos: editing.pos,
       latex,
-      html: renderMathToHtml(latex, target.display),
-      display: target.display,
+      html: renderMathToHtml(latex, editing.display),
+      display: editing.display,
     })
-    setVisible(false)
-  }, [editing, LL])
-
-  const handleClosed = useCallback(() => {
-    destroyField()
-    setEditing(null)
-  }, [])
-
-  useEffect(() => {
-    if (!visible) destroyField()
-  }, [visible])
-
-  useEffect(() => () => {
-    destroyField()
-  }, [])
+    close()
+  }, [editing, mathField, close, LL])
 
   useEffect(() => {
     if (!request) {
-      emitter.on(EmitterEvents.OPEN_INLINE_MATH_EDITOR, openEditor)
+      emitter.on(EmitterEvents.OPEN_INLINE_MATH_EDITOR, setEditing)
       return () => {
-        emitter.off(EmitterEvents.OPEN_INLINE_MATH_EDITOR, openEditor)
+        emitter.off(EmitterEvents.OPEN_INLINE_MATH_EDITOR, setEditing)
       }
     }
     if (request.seq === handledSeqRef.current) return
     handledSeqRef.current = request.seq
-    openEditor(request.payload)
-  }, [request, openEditor])
+    setEditing(request.payload)
+  }, [request])
 
   return (
-    <Modal visible={visible} onUpdateVisible={setVisible} width={640} onClosed={handleClosed}>
+    <Modal visible={!!editing} width={640} onClosed={close}>
       <div className={cx('inline-math-editor')}>
         <div className={cx('title')}>{LL.components.inlineMathEditor.title()}</div>
         <div className={cx('field')}>
-          {!fieldReady ? <MathFieldSkeleton className={cx('field-skel')} /> : null}
-          <div className={cx('field-host')} ref={fieldHostRef} />
+          {!mathField ? <MathFieldSkeleton className={cx('field-skel')} /> : null}
+          <div className={cx('field-host')} ref={setHost} />
         </div>
         <div className={cx('footer')}>
-          <Button className={cx('btn')} onClick={() => setVisible(false)}>{LL.common.cancel()}</Button>
-          <Button className={cx('btn')} type="primary" onClick={() => confirm()}>{LL.common.ok()}</Button>
+          <Button className={cx('btn')} onClick={close}>{LL.common.cancel()}</Button>
+          <Button className={cx('btn')} type="primary" onClick={confirm}>{LL.common.ok()}</Button>
         </div>
       </div>
     </Modal>
