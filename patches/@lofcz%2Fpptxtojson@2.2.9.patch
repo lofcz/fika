@@ -1,0 +1,31 @@
+diff --git a/dist/index.js b/dist/index.js
+index fd3c99e80e9b271725fca3c0c7bbc94af2562105..8abe3e8756780257389689ba0dd67400cfb18f61 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -11,6 +11,16 @@ const RAW_NODE_TAGS = new Set([
+ function isWhitespaceTextNode(node) {
+     return 'string' == typeof node && '' === node.trim();
+ }
++function paragraphRuns(children) {
++    if (!children.some((child)=>'mc:AlternateContent' === child.tagName)) return children;
++    return children.flatMap((child)=>{
++        if ('mc:AlternateContent' !== child.tagName) return child;
++        const alternatives = child.children || [];
++        const choice = alternatives.find((node)=>'mc:Choice' === node.tagName && node.attributes?.Requires?.trim() === 'a14' && node.children?.some((run)=>'a14:m' === run.tagName));
++        const branch = choice || alternatives.find((node)=>'mc:Fallback' === node.tagName);
++        return branch?.children || [];
++    });
++}
+ function simplifyLostLess(children, parentAttributes = {}) {
+     const out = {};
+     if (!children.length) return out;
+@@ -26,7 +36,8 @@ function simplifyLostLess(children, parentAttributes = {}) {
+         if ('object' != typeof child) return;
+         if ('?xml' === child.tagName) continue;
+         if (!out[child.tagName]) out[child.tagName] = [];
+-        const kids = simplifyLostLess(child.children || [], child.attributes);
++        const content = child.children || [];
++        const kids = simplifyLostLess('a:p' === child.tagName ? paragraphRuns(content) : content, child.attributes);
+         if ('object' == typeof kids) {
+             if (kids.attrs) kids.attrs.order = cust_attr_order++;
+             else kids.attrs = {

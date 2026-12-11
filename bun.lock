@@ -121,6 +121,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@lofcz/pptxtojson@2.2.9": "patches/@lofcz%2Fpptxtojson@2.2.9.patch",
+  },
   "packages": {
     "1dxway": ["1dxway@0.1.24", "", { "dependencies": { "kill-port-process": "^4.0.2", "smol-toml": "^1.7.1", "zod": "^4.4.3" }, "peerDependencies": { "ink": "^7.1.1", "react": "^19.2.8", "typescript": "^7.0.2" }, "bin": { "1dx": "bin/1dx.js", "1dxway": "bin/1dx.js" } }, "sha512-R1kXH14FkJ5sD2rgcL63ke6exukj1T66SSeMCygswuwiCiGndYbn938nelnZ59cgSWI3hh+a967UDeEkVqymGQ=="],
 

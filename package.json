@@ -211,5 +211,8 @@
   },
   "allowScripts": {
     "@parcel/watcher@2.5.6": true
+  },
+  "patchedDependencies": {
+    "@lofcz/pptxtojson@2.2.9": "patches/@lofcz%2Fpptxtojson@2.2.9.patch"
   }
 }

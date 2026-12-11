@@ -92,6 +92,12 @@ try {
   assert.equal(imported.length, 1)
   const importedCells = imported[0].data.flat()
   assert.ok(importedCells.every(cell => cell.textFormat === 'html'))
+  const equations = await page.evaluate(cells => cells.map(cell => {
+    const doc = new DOMParser().parseFromString(cell.text, 'text/html')
+    return [...doc.querySelectorAll('[data-latex]')].map(run => run.getAttribute('data-latex'))
+  }), importedCells)
+  assert.deepEqual(equations.map(cell => cell.length), [2, 0, 1, 1, 1, 1, 1, 0], 'All seven equations return to their cells without duplicated fallbacks')
+  assert.deepEqual(equations[0], ['O', 'S'], 'Inline equations retain document order')
   const rich = importedCells.find(cell => cell.text.includes('Last line'))
   assert.ok(rich, 'Rich cell survives native PowerPoint import')
   const importedStyle = await page.evaluate(html => {

@@ -3,3 +3,6 @@
 
 # Shell scripts must stay LF to run on Linux/macOS.
 *.sh text eol=lf
+
+# Bun applies these diffs to LF files in the npm cache.
+patches/*.patch text eol=lf
