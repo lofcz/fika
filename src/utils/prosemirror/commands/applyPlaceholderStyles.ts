@@ -1,11 +1,10 @@
-import { TextSelection, type Transaction } from 'prosemirror-state';
+import type { Transaction } from 'prosemirror-state';
 import type { Mark, MarkType, Node as ProsemirrorNode } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
 import type { TextAlign } from '@/types/slides';
-import { shouldSkipPlaceholderStyleApply } from '@/utils/placeholderPaint';
 export interface PlaceholderStyleOptions {
   fontSize: string;
-  align: string;
+  align: TextAlign;
   color: string;
   fontName?: string;
   bold?: boolean;
@@ -98,33 +97,9 @@ const alignAllTextblocks = (tr: Transaction, align: string) => {
   }
   return tr;
 };
-const marksCover = (have: readonly Mark[], want: readonly Mark[]) => (
-  want.every(needed => have.some(mark => mark.eq(needed)))
-);
-const textAlreadyPainted = (doc: ProsemirrorNode, marks: readonly Mark[]) => {
-  let ok = true;
-  let sawText = false;
-  doc.nodesBetween(0, doc.content.size, node => {
-    if (!ok || !node.isText) return ok;
-    sawText = true;
-    if (!marksCover(node.marks, marks)) ok = false;
-    return ok;
-  });
-  return sawText && ok;
-};
-
 const marksEq = (a: readonly Mark[], b: readonly Mark[]) => (
   a.length === b.length && a.every((mark, index) => mark.eq(b[index]))
 );
-const safeTextSelection = (doc: ProsemirrorNode, pos: number) => {
-  const clamped = Math.max(0, Math.min(pos, doc.content.size));
-  try {
-    return TextSelection.near(doc.resolve(clamped), 1);
-  }
-  catch {
-    return null;
-  }
-};
 const allTextblocksAligned = (doc: ProsemirrorNode, align: string) => {
   let ok = true;
   doc.descendants(node => {
@@ -141,82 +116,23 @@ export const paintFilledPlaceholderTr = (
   options: PlaceholderStyleOptions,
 ) => {
   const storedMarks = storedMarksFor(schema, options, 'filled');
-  const { fontsize, forecolor, fontname, strong, em } = schema.marks;
-  tr.doc.nodesBetween(0, tr.doc.content.size, (node, pos) => {
+  // Supply defaults only for marks absent from the inserted text. Rich
+  // clipboard content and an explicitly formatted caret keep their styles.
+  tr.doc.descendants((node, pos) => {
     if (!node.isText) return;
-    const from = pos;
-    const to = pos + node.nodeSize;
-    tr = tr.removeMark(from, to, fontsize);
-    tr = tr.addMark(from, to, fontsize.create({ fontsize: options.fontSize }));
-    tr = tr.addMark(from, to, forecolor.create({ color: options.color }));
-    if (options.fontName) tr = tr.addMark(from, to, fontname.create({ fontname: options.fontName }));
-    if (options.bold) tr = tr.addMark(from, to, strong.create());
-    if (options.italic) tr = tr.addMark(from, to, em.create());
+    for (const mark of storedMarks) {
+      if (!mark.type.isInSet(node.marks)) tr.addMark(pos, pos + node.nodeSize, mark);
+    }
   });
-  return tr.setStoredMarks(storedMarks);
+  return tr.setStoredMarks(tr.selection.$from.marks());
 };
 
-/** Apply placeholder typography without leaving a range selection on empty docs. */
-export const applyPlaceholderStyles = (
-  view: EditorView,
-  options: PlaceholderStyleOptions,
-  phaseHint?: 'empty' | 'filled',
-) => {
-  const {
-    state
-  } = view;
-  const {
-    doc,
-    schema,
-    selection
-  } = state;
-  const docEmpty = doc.textContent.trim().length === 0;
-  const phase = phaseHint ?? (docEmpty ? 'empty' : 'filled');
-  if (shouldSkipPlaceholderStyleApply({ docEmpty, phaseHint, fontSize: options.fontSize })) return;
-  const storedMarks = storedMarksFor(schema, options, phase);
-  const {
-    fontsize,
-    forecolor,
-    fontname,
-    strong,
-    em
-  } = schema.marks;
-  if (phase === 'empty') {
-    if (allTextblocksAligned(doc, options.align) && marksEq(currentStoredMarks(view), storedMarks)) return;
-    let tr = alignAllTextblocks(state.tr, options.align);
-    tr = tr.setStoredMarks(storedMarks);
-    view.dispatch(tr);
-    return;
-  }
-  if (textAlreadyPainted(doc, storedMarks)) return;
-  const cursorPos = selection.from;
-  let tr = state.tr;
-  doc.nodesBetween(0, doc.content.size, (node, pos) => {
-    if (!node.isText) return;
-    const from = pos;
-    const to = pos + node.nodeSize;
-    tr = tr.removeMark(from, to, fontsize);
-    tr = tr.addMark(from, to, fontsize.create({
-      fontsize: options.fontSize
-    }));
-    tr = tr.addMark(from, to, forecolor.create({
-      color: options.color
-    }));
-    if (options.fontName) {
-      tr = tr.addMark(from, to, fontname.create({
-        fontname: options.fontName
-      }));
-    }
-    if (options.bold) {
-      tr = tr.addMark(from, to, strong.create());
-    }
-    if (options.italic) {
-      tr = tr.addMark(from, to, em.create());
-    }
-  });
-  const mappedPos = tr.mapping.map(cursorPos, -1);
-  const nextSel = safeTextSelection(tr.doc, mappedPos);
-  if (nextSel) tr = tr.setSelection(nextSel);
-  tr = tr.setStoredMarks(storedMarks);
-  view.dispatch(tr);
+/** Empty slots need alignment and caret color. The prompt size is CSS only. */
+export const prepareEmptyPlaceholder = (view: EditorView, options: PlaceholderStyleOptions) => {
+  const { state } = view;
+  if (!isEmptyEditorDoc(view)) return;
+  const marks = state.storedMarks ?? storedMarksFor(state.schema, options, 'empty');
+  if (allTextblocksAligned(state.doc, options.align) && marksEq(currentStoredMarks(view), marks)) return;
+  const tr = alignAllTextblocks(state.tr, options.align).setStoredMarks(marks);
+  view.dispatch(tr.setMeta('fikaSyncValue', true).setMeta('addToHistory', false));
 };

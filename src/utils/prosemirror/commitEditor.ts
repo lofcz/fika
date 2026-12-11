@@ -3,7 +3,6 @@ import type { EditorView } from 'prosemirror-view'
 import type { Node as ProseMirrorNode } from 'prosemirror-model'
 import useHistorySnapshot from '@/hooks/useHistorySnapshot'
 import type { PPTElement, ShapeText } from '@/types/slides'
-import { repairFilledPlaceholderHtml } from '@/utils/placeholderPaint'
 import { getEditorView } from './caret'
 import { normalizeFittedFontSizes } from './index'
 import { editorHtmlLooksEmpty, findElementInSlides, shouldWriteEditorHtml } from './commitPolicy'
@@ -79,13 +78,12 @@ export function commitLiveEditorToStore(elementId: string, options?: { history?:
   if (!isAuthoritative && source !== undefined && source.html !== storeHtml) return
   const history = options?.history !== false
   if (el.type === 'text') {
-    const next = el.placeholder ? repairFilledPlaceholderHtml(el, html) : html
     if (!shouldWriteEditorHtml({
-      nextHtml: next,
+      nextHtml: html,
       storeHtml: el.content || '',
       isAuthoritative,
     })) return
-    useSlidesStore.getState().updateElement({ id: elementId, slideId, props: { content: next } })
+    useSlidesStore.getState().updateElement({ id: elementId, slideId, props: { content: html } })
     rememberEditorSource(view, elementId)
     // oxlint-disable-next-line react/rules-of-hooks -- zustand snapshot helper, not a React hook
     if (history) useHistorySnapshot().addHistorySnapshot()

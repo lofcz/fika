@@ -23,7 +23,7 @@ import { indentCommand, textIndentCommand } from '@/utils/prosemirror/commands/s
 import { toggleList } from '@/utils/prosemirror/commands/toggleList';
 import { setListStyle } from '@/utils/prosemirror/commands/setListStyle';
 import { replaceText } from '@/utils/prosemirror/commands/replaceText';
-import { applyPlaceholderStyles, type PlaceholderStyleOptions, type EmptyPlaceholderStylePatch, isEmptyEditorDoc, setStoredMark, clearStoredMark, readEmptyPlaceholderPatch } from '@/utils/prosemirror/commands/applyPlaceholderStyles';
+import { prepareEmptyPlaceholder, type PlaceholderStyleOptions, type EmptyPlaceholderStylePatch, isEmptyEditorDoc, setStoredMark, clearStoredMark, readEmptyPlaceholderPatch } from '@/utils/prosemirror/commands/applyPlaceholderStyles';
 import { insertTextAsBulletList, wrapEmptyInBulletList } from '@/utils/prosemirror/commands/wrapEmptyBulletList';
 import type { TextFormatPainterKeys } from '@/types/edit';
 import type { TextAlign } from '@/types/slides';
@@ -58,15 +58,12 @@ export type IProsemirrorEditorProps = {
   onBlur?: () => void;
   onMouseDown?: (payload: MouseEvent) => void;
   onEmptyChange?: (empty: boolean) => void;
-  onPlaceholderFill?: () => void;
   onDocChange?: (html: string) => void;
   onPlaceholderStyle?: (payload: EmptyPlaceholderStylePatch) => void;
 } & HostFallthrough;
 
 export type ProsemirrorEditorHandle = {
   focus: () => void;
-  seedPlaceholderStyles: (options: PlaceholderStyleOptions, phase?: 'empty' | 'filled') => void;
-  ensureBulletList: () => void;
 };
 
 type EditorCallbackRefs = {
@@ -75,9 +72,9 @@ type EditorCallbackRefs = {
   onBlur?: IProsemirrorEditorProps['onBlur'];
   onMouseDown?: IProsemirrorEditorProps['onMouseDown'];
   onEmptyChange?: IProsemirrorEditorProps['onEmptyChange'];
-  onPlaceholderFill?: IProsemirrorEditorProps['onPlaceholderFill'];
   onDocChange?: IProsemirrorEditorProps['onDocChange'];
   onPlaceholderStyle?: IProsemirrorEditorProps['onPlaceholderStyle'];
+  placeholderFillStyles?: IProsemirrorEditorProps['placeholderFillStyles'];
 };
 
 type IProsemirrorEditorViewProps = {
@@ -91,7 +88,6 @@ type IProsemirrorEditorViewProps = {
   editable: boolean;
   autoFocus: boolean;
   wrapEmptyAs?: 'bullet';
-  placeholderFillStyles?: PlaceholderStyleOptions | null;
   className?: string;
   hostAttrs: HostFallthrough;
   callbacksRef: MutableRefObject<EditorCallbackRefs>;
@@ -139,7 +135,6 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
     editable,
     autoFocus,
     wrapEmptyAs,
-    placeholderFillStyles,
     className,
     hostAttrs,
     callbacksRef
@@ -158,8 +153,6 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
   autoFocusRef.current = autoFocus;
   const wrapEmptyAsRef = useRef(wrapEmptyAs);
   wrapEmptyAsRef.current = wrapEmptyAs;
-  const placeholderFillStylesRef = useRef(placeholderFillStyles);
-  placeholderFillStylesRef.current = placeholderFillStyles;
   const defaultColorRef = useRef(defaultColor);
   defaultColorRef.current = defaultColor;
   const defaultFontNameRef = useRef(defaultFontName);
@@ -284,14 +277,18 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
     }
     useMainStore.getState().setRichtextAttrs(readTextAttrs());
   };
+  const prepareEmptyEditor = (view: EditorView) => {
+    if (!isEmptyEditorDoc(view) || !richTextHtmlLooksEmpty(view.dom.innerHTML)) return;
+    if (wrapEmptyAsRef.current === 'bullet') wrapEmptyInBulletList(view);
+    const style = callbacksRef.current.placeholderFillStyles;
+    if (style) prepareEmptyPlaceholder(view, style);
+  };
   const handleFocus = useCallback(() => {
     if (!editorView.current) return;
     const main = useMainStore.getState();
     if (!main.disableHotkeys) main.setDisableHotkeysState(true);
     syncRichTextAttrsFromView();
-    if (wrapEmptyAsRef.current === 'bullet' && editorView.current.state.doc.textContent.trim().length === 0) {
-      wrapEmptyInBulletList(editorView.current);
-    }
+    prepareEmptyEditor(editorView.current);
     callbacksRef.current.onFocus?.();
   }, [callbacksRef]);
   const handleBlur = useCallback(() => {
@@ -451,21 +448,6 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
     editorView.current.focus();
     consumePendingCaret(elementIdRef.current, editorView.current);
   }, []);
-  const seedPlaceholderStyles = useCallback((options: PlaceholderStyleOptions, phase?: 'empty' | 'filled') => {
-    if (!editorView.current) return;
-    try {
-      const empty = isEmptyEditorDoc(editorView.current);
-      if (phase === 'empty' && !empty) return;
-      applyPlaceholderStyles(editorView.current, options, phase);
-      if (!empty) handleInput();
-      handleClick();
-    }
-    catch {}
-  }, [handleInput, handleClick]);
-  const ensureBulletList = useCallback(() => {
-    if (!editorView.current) return;
-    wrapEmptyInBulletList(editorView.current);
-  }, []);
   const applyMark = (mark: Mark) => {
     if (isEmptyEditorDoc(editorView.current)) {
       setStoredMark(editorView.current, mark);
@@ -474,11 +456,7 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
     autoSelectAll(editorView.current);
     addMark(editorView.current, mark);
   };
-  useImperativeHandle(expose, () => ({
-    focus,
-    seedPlaceholderStyles,
-    ensureBulletList
-  }), [focus, seedPlaceholderStyles, ensureBulletList]);
+  useImperativeHandle(expose, () => ({ focus }), [focus]);
 
   const execCommand = useCallback(({
     target,
@@ -865,7 +843,6 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
         const current = editorView.current;
         if (!current) return;
         const externalSync = tr.getMeta('fikaSyncValue') === true;
-        const wasEmpty = current.state.doc.textContent.trim().length === 0;
         const newState = current.state.apply(tr);
         current.updateState(newState);
         if (externalSync) {
@@ -873,9 +850,6 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
           notifiedDocRef.current = newState.doc;
         }
         rememberTextSelection(current);
-        if (!externalSync && wasEmpty && newState.doc.textContent.trim().length > 0) {
-          callbacksRef.current.onPlaceholderFill?.();
-        }
         emitEmptyStateRef.current();
         if (tr.docChanged) {
           emitDocChangeRef.current();
@@ -887,16 +861,14 @@ const ProsemirrorEditorView = memo(forwardRef<ProsemirrorEditorHandle, IProsemir
         if (!newState.selection.empty && !pointerSelecting.current) maybeRevealForTextRangeRef.current(current);
       }
     }, {
-      getPlaceholderFill: () => placeholderFillStylesRef.current ?? null
+      getPlaceholderFill: () => callbacksRef.current.placeholderFillStyles ?? null
     });
     editorView.current = view;
     notifiedDocRef.current = view.state.doc;
     (view.dom as HTMLElement & { __pmView?: EditorView }).__pmView = view;
     registerEditorView(elementIdRef.current, view);
     rememberEditorSource(view, elementIdRef.current);
-    if (wrapEmptyAsRef.current === 'bullet' && view.state.doc.textContent.trim().length === 0) {
-      wrapEmptyInBulletList(view);
-    }
+    prepareEmptyEditor(view);
     // Editors that mount because their element was just selected (shape text)
     // missed the panel's SYNC_RICH_TEXT_ATTRS_TO_STORE emit — catch up now.
     if (useMainStore.getState().handleElementId === elementIdRef.current) {
@@ -972,7 +944,6 @@ const ProsemirrorEditor = forwardRef<ProsemirrorEditorHandle, IProsemirrorEditor
     onBlur,
     onMouseDown,
     onEmptyChange,
-    onPlaceholderFill,
     onDocChange,
     onPlaceholderStyle,
     ...hostAttrs
@@ -984,10 +955,10 @@ const ProsemirrorEditor = forwardRef<ProsemirrorEditorHandle, IProsemirrorEditor
     onBlur,
     onMouseDown,
     onEmptyChange,
-    onPlaceholderFill,
     onDocChange,
-    onPlaceholderStyle
+    onPlaceholderStyle,
+    placeholderFillStyles
   };
-  return <ProsemirrorEditorView ref={expose} elementId={elementId} defaultColor={defaultColor} paintDefaultInk={paintDefaultInk} defaultFontName={defaultFontName} defaultFontSize={defaultFontSize} defaultAlign={defaultAlign} value={value} editable={editable ?? false} autoFocus={autoFocus ?? false} wrapEmptyAs={wrapEmptyAs} placeholderFillStyles={placeholderFillStyles} className={className} hostAttrs={hostAttrs} callbacksRef={callbacksRef} />;
+  return <ProsemirrorEditorView ref={expose} elementId={elementId} defaultColor={defaultColor} paintDefaultInk={paintDefaultInk} defaultFontName={defaultFontName} defaultFontSize={defaultFontSize} defaultAlign={defaultAlign} value={value} editable={editable ?? false} autoFocus={autoFocus ?? false} wrapEmptyAs={wrapEmptyAs} className={className} hostAttrs={hostAttrs} callbacksRef={callbacksRef} />;
 });
 export default ProsemirrorEditor;

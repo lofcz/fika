@@ -22,8 +22,6 @@ export const TEXT_PRESET_CAPTION = {
 
 /** Empty cover title prompt (66 × 0.55). Do not derive this from the typed size. */
 export const COVER_TITLE_PROMPT_SIZE = 36;
-/** First typed cover title: Large title size, without the heavy-bold preset. */
-export const COVER_TITLE_TYPED_SIZE = 66;
 
 /** Title placeholder: one step above regular, not extra-bold 600/700. */
 export const PLACEHOLDER_TITLE_WEIGHT = 500;
@@ -49,32 +47,18 @@ export const placeholderPromptFontSize = (contentFontSize: number) => {
   if (contentFontSize < PLACEHOLDER_PROMPT_MIN_COVER) return contentFontSize;
   return Math.round(contentFontSize * PLACEHOLDER_PROMPT_SCALE);
 };
-export const placeholderContentFontSize = (fontSize?: number) => fontSize ?? 20;
-export const isCoverTitlePlaceholder = (el: { textType?: string; placeholderFontSize?: number }) => {
-  if (el.textType !== 'title') return false;
-  const size = el.placeholderFontSize;
-  // A leaked prompt size (36) must not demote the cover slot — typed size stays 66.
-  if (size === COVER_TITLE_PROMPT_SIZE) return true;
-  return placeholderContentFontSize(size) >= PLACEHOLDER_PROMPT_MIN_COVER;
-};
-export const placeholderPromptSizeOf = (el: { textType?: string; placeholderFontSize?: number }) => (
-  isCoverTitlePlaceholder(el)
+// The placeholder size is the author's typing default. Only the empty
+// presentation prompt uses the reduced size.
+export const placeholderTypedSizeOf = (el: { placeholderFontSize?: number }) => (
+  el.placeholderFontSize ?? TEXT_PRESET_BODY.fontSize
+);
+export const placeholderPromptSizeOf = (el: { textType?: string; placeholderFontSize?: number }) => {
+  const size = placeholderTypedSizeOf(el);
+  return el.textType === 'title' && size >= PLACEHOLDER_PROMPT_MIN_COVER
     ? COVER_TITLE_PROMPT_SIZE
-    : placeholderPromptFontSize(placeholderContentFontSize(el.placeholderFontSize))
-);
-export const placeholderTypedSizeOf = (el: { textType?: string; placeholderFontSize?: number }) => (
-  isCoverTitlePlaceholder(el)
-    ? COVER_TITLE_TYPED_SIZE
-    : placeholderContentFontSize(el.placeholderFontSize)
-);
-export const isPlaceholderPromptFontSize = (el: { textType?: string; placeholderFontSize?: number }, size: number) => (
-  size === placeholderPromptSizeOf(el)
-);
+    : placeholderPromptFontSize(size);
+};
 
-/**
- * Empty ghost keeps the original quiet prompt. Typed cover titles step up to
- * COVER_TITLE_TYPED_SIZE without the heavy title weight. The slot fits both.
- */
 export const LIST_PLACEHOLDER_TYPES = new Set(['content', 'item']);
 export const isListPlaceholderType = (textType?: string) => LIST_PLACEHOLDER_TYPES.has(textType ?? 'content');
 export const placeholderAlignOf = (el: {

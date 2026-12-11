@@ -220,6 +220,18 @@ try {
   const c3 = await settle('title', S1)
   rec('cover title back to auto still fits its text', c3.textBottom <= c3.boxH + 1 && c3.styleHeight === 'auto', c3)
 
+  // Formatting only the first word at the prompt size must survive blur and a slide change.
+  await focusElement('title', S1, true)
+  const coverId = await page.evaluate(() => window.__FIKA_SLIDES__.getState().slides[0].elements.find(el => el.textType === 'title').id)
+  await page.waitForFunction(id => document.getElementById(`editable-element-${id}`)?.querySelector('.ProseMirror')?.__pmView != null, coverId)
+  await page.locator(`#editable-element-${coverId} .ProseMirror`).evaluate(pm => {
+    const view = pm.__pmView
+    view.focus()
+    const { state } = view
+    view.dispatch(state.tr.addMark(1, 7, state.schema.marks.fontsize.create({ fontsize: '36px' })))
+  })
+  await page.keyboard.press('Escape')
+
   // ---------- No clip flash when a line is added while editing ----------
   await page.evaluate(() => {
     const main = window.__FIKA_MAIN__.getState()
@@ -227,6 +239,14 @@ try {
     window.__FIKA_SLIDES__.getState().updateSlideIndex(1)
   })
   await sleep(400)
+  const savedWords = await page.evaluate(id => {
+    const el = window.__FIKA_SLIDES__.getState().slides[0].elements.find(el => el.id === id)
+    const doc = new DOMParser().parseFromString(el.content, 'text/html')
+    return [...doc.querySelectorAll('[style]')].filter(span => span.style.fontSize).map(span => [span.textContent, span.style.fontSize])
+  }, coverId)
+  rec('cover saves the chosen size separately from the prompt', savedWords.length === 2 &&
+    savedWords[0][0] === 'Hlavní' && savedWords[0][1] === '36px' && savedWords[1][1] === '66px', savedWords)
+
   const titleId = await page.evaluate(() => {
     const st = window.__FIKA_SLIDES__.getState()
     return st.slides[st.slideIndex].elements.find(el => el.type === 'text' && el.textType === 'title').id

@@ -9,7 +9,7 @@ import { openContextmenu } from '@/utils/openContextmenu';
 import { debounce } from '@/utils/debounce';
 import { useMainStore, useSlidesStore, selectCurrentSlide } from '@/store';
 import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
-import type { PPTTextElement, TextAlign } from '@/types/slides';
+import type { PPTTextElement } from '@/types/slides';
 import type { ContextmenuItem } from '@/components/Contextmenu/types';
 import useElementShadow from '@/views/components/element/hooks/useElementShadow';
 import useTextFit from '@/views/components/element/hooks/useTextFit';
@@ -19,8 +19,7 @@ import useHistorySnapshot from '@/hooks/useHistorySnapshot';
 import { resolveElementDefaultFontColor, resolvePlaceholderColor } from '@/utils/textContrast';
 import { computePlaceholderSlotHeight, resolveTextBoxLayout, textBoxAutoHeight, textBoxFlexColumn, textBoxJustify, textBoxLiveMode, textBoxPaintSize, type TextBoxLayout, type TextBoxLiveMode } from '@/utils/placeholderLayout';
 import { measureAutoTextHeight } from '@/utils/liveElementSize';
-import { isPlaceholderPromptFontSize } from '@/configs/textPresets';
-import { isEmptyRichText, isListPlaceholder, placeholderBoxVars, placeholderPhase, placeholderSeed, repairFilledPlaceholderHtml } from '@/utils/placeholderPaint';
+import { isEmptyRichText, isListPlaceholder, placeholderBoxVars, placeholderTypingStyle } from '@/utils/placeholderPaint';
 import type { EmptyPlaceholderStylePatch } from '@/utils/prosemirror/commands/applyPlaceholderStyles';
 import { serializeRichTextHtml } from '@/utils/prosemirror';
 import { ensureMathliveReady, htmlContainsMath } from '@/utils/math';
@@ -112,8 +111,6 @@ const TextElement = memo((props: ITextElementProps) => {
   editorEmptyRef.current = editorEmpty;
   const editorFocusedRef = useRef(editorFocused);
   editorFocusedRef.current = editorFocused;
-  const defaultInkColorRef = useRef(defaultInkColor);
-  defaultInkColorRef.current = defaultInkColor;
   const textBoxLayoutRef = useRef(textBoxLayout);
   textBoxLayoutRef.current = textBoxLayout;
   useEffect(() => {
@@ -141,33 +138,13 @@ const TextElement = memo((props: ITextElementProps) => {
     () => (mountEditor ? '' : serializeRichTextHtml(painted.html, mathVersion)),
     [mountEditor, painted.html, mathVersion],
   );
-  const seedPlaceholder = (info: PPTTextElement, empty: boolean) => {
-    const phase = placeholderPhase(empty);
-    if (phase === 'empty' && (!isEmptyRichText(info.content) || !editorEmptyRef.current)) return;
-    prosemirrorEditorRef.current?.seedPlaceholderStyles(
-      placeholderSeed(info, phase, defaultInkColorRef.current),
-      phase,
-    );
-  };
-  const applyPlaceholderPreset = useCallback(() => {
-    const info = elementInfoRef.current;
-    if (!info.placeholder) return;
-    if (!isEmptyRichText(info.content) || !editorEmptyRef.current) return;
-    Promise.resolve().then(() => {
-      const next = elementInfoRef.current;
-      if (!next.placeholder) return;
-      if (!isEmptyRichText(next.content) || !editorEmptyRef.current) return;
-      seedPlaceholder(next, true);
-    });
-  }, []);
   const handleEditorFocus = useCallback(() => {
     setEditorFocused(true);
     const info = elementInfoRef.current;
     if (info.placeholder && editorEmptyRef.current) {
       setPlaceholderTextEditing(true);
-      applyPlaceholderPreset();
     }
-  }, [applyPlaceholderPreset]);
+  }, []);
   const handleEditorBlur = useCallback(() => {
     setEditorFocused(false);
   }, []);
@@ -176,47 +153,18 @@ const TextElement = memo((props: ITextElementProps) => {
     surfaces: elementSurfaces
   });
   const placeholderTypography = placeholderBoxVars(elementInfo, isEmptyPlaceholder, placeholderColor);
-  const emptySeed = placeholderSeed(elementInfo, placeholderPhase(isEmptyPlaceholder), defaultInkColor);
-  const filledSeed = placeholderSeed(elementInfo, 'filled', defaultInkColor);
-  const placeholderEditorDefaults = elementInfo.placeholder
-    ? { defaultFontSize: filledSeed.fontSize, defaultAlign: filledSeed.align as TextAlign }
-    : { defaultFontSize: undefined as string | undefined, defaultAlign: undefined as TextAlign | undefined };
-  const [placeholderSeeded, setPlaceholderSeeded] = useState(() => !isEmptyRichText(elementInfo.content));
-  const placeholderSeededRef = useRef(placeholderSeeded);
-  placeholderSeededRef.current = placeholderSeeded;
-  const seedPlaceholderContentStyles = useCallback(() => {
-    const info = elementInfoRef.current;
-    if (!info.placeholder || placeholderSeededRef.current) return;
-    seedPlaceholder(info, false);
-  }, []);
+  const typingStyle = elementInfo.placeholder ? placeholderTypingStyle(elementInfo, defaultInkColor) : undefined;
   const startEdit = useCallback(() => {
     const info = elementInfoRef.current;
     if (info.lock) return;
     setPlaceholderTextEditing(true);
-    Promise.resolve().then(() => {
-      const editor = prosemirrorEditorRef.current;
-      if (!editor) return;
-      if (info.placeholder && editorEmptyRef.current) seedPlaceholder(info, true);
-      if (isListPlaceholder(info) && editorEmptyRef.current) editor.ensureBulletList();
-      editor.focus();
-    });
+    queueMicrotask(() => prosemirrorEditorRef.current?.focus());
   }, []);
   const startEditRef = useRef(startEdit);
   startEditRef.current = startEdit;
   useLayoutEffect(() => {
     if (isEditing) startEditRef.current();
   }, [isEditing]);
-  const handleEmptyChange = useCallback((empty: boolean) => {
-    setLiveEmpty(empty);
-    if (empty) {
-      setPlaceholderSeeded(false);
-      return;
-    }
-    if (placeholderSeededRef.current) return;
-    setPlaceholderTextEditing(true);
-    seedPlaceholderContentStyles();
-    setPlaceholderSeeded(true);
-  }, [seedPlaceholderContentStyles]);
   const handlePlaceholderStyle = useCallback((patch: EmptyPlaceholderStylePatch) => {
     const info = elementInfoRef.current;
     if (!info.placeholder || !editorEmptyRef.current) return;
@@ -224,7 +172,7 @@ const TextElement = memo((props: ITextElementProps) => {
       placeholderBold: patch.placeholderBold || undefined,
       placeholderItalic: patch.placeholderItalic || undefined
     };
-    if (patch.placeholderFontSize && !isPlaceholderPromptFontSize(info, patch.placeholderFontSize)) {
+    if (patch.placeholderFontSize) {
       next.placeholderFontSize = patch.placeholderFontSize;
     }
     if (patch.placeholderAlign) next.placeholderAlign = patch.placeholderAlign;
@@ -432,10 +380,6 @@ const TextElement = memo((props: ITextElementProps) => {
   }, [contentKey]);
   const isFixedHeight = textBoxLayout.fixedHeight;
   useEffect(() => {
-    const info = elementInfoRef.current;
-    if (info.placeholder && isEmptyRichText(info.content)) {
-      applyPlaceholderPreset();
-    }
     if (isFixedHeight) return;
     const el = elementRef.current;
     if (!el) return;
@@ -445,18 +389,10 @@ const TextElement = memo((props: ITextElementProps) => {
       resizeObserver.disconnect();
     };
   }, [isFixedHeight]);
-  const updateContent = useCallback((content: string, ignore = false) => {
-    const info = elementInfoRef.current;
-    const nextContent = info.placeholder ? repairFilledPlaceholderHtml(info, content) : content;
-    useSlidesStore.getState().updateElement({
-      id: elementId,
-      props: { content: nextContent }
-    });
+  const handleUpdate = useCallback(({ value, ignore }: { value: string; ignore: boolean }) => {
+    useSlidesStore.getState().updateElement({ id: elementId, props: { content: value } });
     if (!ignore) addHistorySnapshot();
   }, [elementId, addHistorySnapshot]);
-  const handleUpdate = useCallback((payload: { value: string; ignore: boolean }) => {
-    updateContent(payload.value, payload.ignore);
-  }, [updateContent]);
   const addHistorySnapshotRef = useRef(addHistorySnapshot);
   addHistorySnapshotRef.current = addHistorySnapshot;
   const checkEmptyText = useMemo(() => debounce(function () {
@@ -559,6 +495,6 @@ const TextElement = memo((props: ITextElementProps) => {
           return;
         }
         handleSelectElement($event, !editingActive);
-      }} onDoubleClick={(event) => { event.stopPropagation(); startEdit(); }}><ElementOutline width={elementInfo.width} height={elementInfo.height} outline={elementInfo.outline} /><div className={cx('paint-clip')} style={{ overflow: textBoxLayout.lockPaintHeight || outlineBorderRadius ? 'hidden' : undefined, borderRadius: outlineBorderRadius, display: useFlexColumn ? 'flex' : undefined, flexDirection: useFlexColumn ? 'column' : undefined, justifyContent: contentBoxJustify }}><div className={cx('text-fit-host')} ref={textFitHostRef} data-text-fit-host style={textFitPaintStyle}><div className={cx('text')}>{mountEditor ? <ProsemirrorEditor elementId={elementId} defaultColor={defaultInkColor} paintDefaultInk={painted.defaultInk} defaultFontName={resolvedFontName} defaultFontSize={placeholderEditorDefaults.defaultFontSize} defaultAlign={placeholderEditorDefaults.defaultAlign} editable={!elementInfo.lock && editingActive} wrapEmptyAs={listPlaceholder ? 'bullet' : undefined} value={(editingActive || editorFocused) ? elementInfo.content : painted.html} autoFocus={editingActive} ref={prosemirrorEditorRef} onUpdate={handleUpdate} onMouseDown={handleEditorMouseDown} onFocus={handleEditorFocus} onBlur={handleEditorBlur} onEmptyChange={handleEmptyChange} onPlaceholderFill={() => seedPlaceholder(elementInfoRef.current, false)} placeholderFillStyles={elementInfo.placeholder ? placeholderSeed(elementInfo, 'filled', defaultInkColor) : undefined} onDocChange={handleDocChange} onPlaceholderStyle={handlePlaceholderStyle} /> : <div className={cx('prosemirror-editor')} data-paint-default-ink={painted.defaultInk ? '' : undefined} style={painted.defaultInk ? ({ '--text-default-ink': painted.defaultInk } as CSSProperties) : undefined}><div className={cx('ProseMirror', 'ProseMirror-static')} dangerouslySetInnerHTML={{ __html: staticHtml }} /></div>}</div></div></div>{}<div className={cx('drag-handler', 'top')} /><div className={cx('drag-handler', 'bottom')} /></div></div></div>;
+      }} onDoubleClick={(event) => { event.stopPropagation(); startEdit(); }}><ElementOutline width={elementInfo.width} height={elementInfo.height} outline={elementInfo.outline} /><div className={cx('paint-clip')} style={{ overflow: textBoxLayout.lockPaintHeight || outlineBorderRadius ? 'hidden' : undefined, borderRadius: outlineBorderRadius, display: useFlexColumn ? 'flex' : undefined, flexDirection: useFlexColumn ? 'column' : undefined, justifyContent: contentBoxJustify }}><div className={cx('text-fit-host')} ref={textFitHostRef} data-text-fit-host style={textFitPaintStyle}><div className={cx('text')}>{mountEditor ? <ProsemirrorEditor elementId={elementId} defaultColor={defaultInkColor} paintDefaultInk={painted.defaultInk} defaultFontName={resolvedFontName} defaultFontSize={typingStyle?.fontSize} defaultAlign={typingStyle?.align} editable={!elementInfo.lock && editingActive} wrapEmptyAs={listPlaceholder ? 'bullet' : undefined} value={(editingActive || editorFocused) ? elementInfo.content : painted.html} autoFocus={editingActive} ref={prosemirrorEditorRef} onUpdate={handleUpdate} onMouseDown={handleEditorMouseDown} onFocus={handleEditorFocus} onBlur={handleEditorBlur} onEmptyChange={setLiveEmpty} placeholderFillStyles={typingStyle} onDocChange={handleDocChange} onPlaceholderStyle={handlePlaceholderStyle} /> : <div className={cx('prosemirror-editor')} data-paint-default-ink={painted.defaultInk ? '' : undefined} style={painted.defaultInk ? ({ '--text-default-ink': painted.defaultInk } as CSSProperties) : undefined}><div className={cx('ProseMirror', 'ProseMirror-static')} dangerouslySetInnerHTML={{ __html: staticHtml }} /></div>}</div></div></div>{}<div className={cx('drag-handler', 'top')} /><div className={cx('drag-handler', 'bottom')} /></div></div></div>;
 }, areTextElementPropsEqual);
 export default TextElement;
