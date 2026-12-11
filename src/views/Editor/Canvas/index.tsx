@@ -77,7 +77,7 @@ import { photoFrameLabels } from '@/views/Myna/photoFrameLabels'
 import { getFikaLocale } from '@/i18n/locale'
 import message from '@/utils/message'
 import { useI18nContext } from '@/i18n/useI18nContext'
-import { classifyElementListSync, patchEditingElementChrome, snapSlideElements, slideElementsSnapEqual } from './elementListSync'
+import { createCanvasElementSelector } from './elementListSync'
 import { resetAnimatedImagePlaybackForSlide } from '@/utils/animatedImagePlayback'
 import AnimatedImageControlsLayer from './AnimatedImageControlsLayer'
 
@@ -252,13 +252,11 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
   const canvasScale = useMainStore(s => s.canvasScale)
   const clipingImageElementId = useMainStore(s => s.clipingImageElementId)
   const editingElementId = useMainStore(s => s.editingElementId)
-  const currentSnap = useToolbarStoreSelect(
-    () => snapSlideElements(selectCurrentSlide(useSlidesStore.getState())),
-    (prev, next) => slideElementsSnapEqual(prev, next, useMainStore.getState().editingElementId),
-  )
-  const currentSlide = currentSnap
-    ? selectCurrentSlide(useSlidesStore.getState())
-    : undefined
+  const selectCanvasElements = useMemo(createCanvasElementSelector, [])
+  const readCanvasElements = useCallback(() => selectCanvasElements(
+    selectCurrentSlide(useSlidesStore.getState()), useMainStore.getState().editingElementId,
+  ), [selectCanvasElements])
+  const currentSnap = useToolbarStoreSelect(readCanvasElements)
   const aiSlideInsertConfig = useAiSlideInsert(s => s.config)
   const skeletonSlide = useSlidesStore(s => !!selectCurrentSlide(s)?.skeleton)
   const skeletonAiRequestId = useSlidesStore(s => selectCurrentSlide(s)?.aiRequestId)
@@ -271,7 +269,7 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const viewportWrapperRef = useRef<HTMLDivElement | null>(null)
-  const activeAnimatedSlideId = currentSlide?.id ?? ''
+  const activeAnimatedSlideId = currentSnap?.id ?? ''
   const prevAnimatedSlideIdRef = useRef(activeAnimatedSlideId)
   useEffect(() => {
     if (prevAnimatedSlideIdRef.current && prevAnimatedSlideIdRef.current !== activeAnimatedSlideId) {
@@ -333,10 +331,14 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
   }, [handleElementId])
 
   const [localListState, setLocalListState] = useState<{ snap: typeof currentSnap; list: PPTElement[] } | null>(null)
-  const prevSlideRef = useRef(currentSnap)
   const currentSnapRef = useRef(currentSnap)
   currentSnapRef.current = currentSnap
-  const lastListRef = useRef<PPTElement[]>(currentSlide ? currentSlide.elements : EMPTY_ELEMENTS)
+  // Uncommitted pointer gestures are local only while the snapshot is current.
+  const elementList = localListState && localListState.snap === currentSnap
+    ? localListState.list
+    : currentSnap?.elements ?? EMPTY_ELEMENTS
+  const lastListRef = useRef(elementList)
+  lastListRef.current = elementList
 
   const setElementList = useCallback((next: PPTElement[] | ((prev: PPTElement[]) => PPTElement[])) => {
     const snap = currentSnapRef.current
@@ -348,52 +350,15 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
   }, [])
 
   const syncElementListFromStore = useCallback(() => {
-    const storeSlide = selectCurrentSlide(useSlidesStore.getState())
-    const nextList = storeSlide ? storeSlide.elements : EMPTY_ELEMENTS
-    if (currentSnapRef.current?.id === storeSlide?.id && lastListRef.current === nextList) return
-    const nextSnap = snapSlideElements(storeSlide)
-    prevSlideRef.current = nextSnap
+    const nextSnap = readCanvasElements()
+    const nextList = nextSnap?.elements ?? EMPTY_ELEMENTS
+    if (currentSnapRef.current === nextSnap && lastListRef.current === nextList) return
     currentSnapRef.current = nextSnap
     lastListRef.current = nextList
-    setLocalListState({ snap: nextSnap, list: nextList })
-  }, [])
+    setLocalListState(null)
+  }, [readCanvasElements])
 
   useEffect(() => registerAfterCommitDrain(syncElementListFromStore), [syncElementListFromStore])
-
-  let elementList: PPTElement[]
-  const liveSnap = currentSnap
-  const prevSnap = prevSlideRef.current
-  if (localListState && localListState.snap === liveSnap) {
-    elementList = localListState.list
-    prevSlideRef.current = liveSnap
-  }
-  else if (prevSnap?.id !== liveSnap?.id) {
-    prevSlideRef.current = liveSnap
-    elementList = currentSlide ? currentSlide.elements : EMPTY_ELEMENTS
-  }
-  else if (prevSnap?.elements !== liveSnap?.elements) {
-    const liveSlide = currentSlide
-    const prevSlide = liveSlide
-      ? { ...liveSlide, elements: prevSnap.elements }
-      : undefined
-    prevSlideRef.current = liveSnap
-    const liveEditingId = useMainStore.getState().editingElementId
-    const action = classifyElementListSync(prevSlide, liveSlide, liveEditingId)
-    if (action === 'replace') {
-      elementList = liveSlide ? liveSlide.elements : EMPTY_ELEMENTS
-    }
-    else if (action === 'patch-chrome' && liveSlide && liveEditingId) {
-      const storeEl = liveSlide.elements.find(el => el.id === liveEditingId)
-      elementList = storeEl ? patchEditingElementChrome(lastListRef.current, storeEl) : lastListRef.current
-    }
-    else {
-      elementList = lastListRef.current
-    }
-  }
-  else {
-    elementList = lastListRef.current
-  }
-  lastListRef.current = elementList
 
   useEffect(() => {
     if (editingElementId && !activeElementIdList.includes(editingElementId)) {
@@ -472,7 +437,7 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
   layerStackRef.current = layerStack
   const closeLayerStack = useCallback(() => setLayerStack(null), [])
 
-  const currentSlideId = currentSlide?.id
+  const currentSlideId = currentSnap?.id
   useEffect(() => {
     if (layerStackRef.current !== null) setLayerStack(null)
   }, [currentSlideId, canvasScale])

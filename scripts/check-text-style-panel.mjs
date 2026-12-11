@@ -30,7 +30,7 @@ registerHooks({
 const { readTextBoxStyle, applyTextBoxStylePatch, isTextStyleTarget, isShapeTextFixedHeight } = await import(
   pathToFileURL(join(root, 'src/views/Editor/Toolbar/common/textBoxStyle.ts')).href
 )
-const { classifyElementListSync, patchEditingElementChrome, slideElementsSnapEqual } = await import(
+const { classifyElementListSync, createCanvasElementSelector } = await import(
   pathToFileURL(join(root, 'src/views/Editor/Canvas/elementListSync.ts')).href
 )
 
@@ -152,8 +152,15 @@ const lockSrc = readFileSync(join(root, 'src/utils/textBoxLock.ts'), 'utf8')
 assert(layoutSrc.includes("export type TextBoxLiveMode = 'grow' | 'fit' | 'slot'"), 'auto↔fixed share one live text-box mode')
 assert(lockSrc.includes('export const elementLocksTextBox'), 'text and shape lock predicates are shared')
 assert(layoutSrc.includes("from './textBoxLock'"), 'layout re-exports the shared lock predicates')
-const patched = patchEditingElementChrome([coverTitle], lockedTitle)
-assert(patched[0].fixedHeight === true && patched[0].vAlign === 'middle', 'live editor chrome keeps the resolved middle align')
+const selectCanvas = createCanvasElementSelector()
+const original = selectCanvas(slideOf(coverTitle), coverTitle.id)
+const typed = { ...coverTitle, content: '<p>Draft</p>' }
+assert(selectCanvas(slideOf(typed), coverTitle.id) === original, 'typing does not echo the draft into the live editor')
+const stored = slideOf({ ...lockedTitle, content: typed.content })
+const patched = selectCanvas(stored, coverTitle.id).elements[0]
+assert(patched.fixedHeight === true && patched.vAlign === 'middle', 'live editor chrome keeps the resolved middle align')
+assert(patched.content === coverTitle.content, 'resizing an active editor keeps its draft local')
+assert(selectCanvas(stored, 'subtitle').elements === stored.elements, 'the next editor sees committed title content immediately')
 
 const mutated = { ...coverTitle }
 const prevMutated = { id: 'slide-1', elements: [mutated] }
@@ -162,21 +169,16 @@ assert(
   classifyElementListSync(prevMutated, { id: 'slide-1', elements: [mutated] }, coverTitle.id) === 'skip',
   'mutating the same element object cannot notify the canvas — updateElement must replace it',
 )
-assert(
-  !slideElementsSnapEqual(
-    { id: 'slide-1', elements: [coverTitle] },
-    { id: 'slide-1', elements: [lockedTitle] },
-    coverTitle.id,
-  ),
-  'locking height is not a content-only skip for the canvas subscription',
-)
+const titleAfterFocus = createCanvasElementSelector()
+titleAfterFocus(slideOf(coverTitle), coverTitle.id)
+const echo = slideOf(typed)
+titleAfterFocus(echo, coverTitle.id)
+assert(titleAfterFocus(echo, '').elements === echo.elements, 'deselecting a text box publishes its last text edit')
+assert(titleAfterFocus({ id: 'other', elements: [] }, '').id === 'other', 'selecting another slide replaces the list')
 
 const slidesSrc = readFileSync(join(root, 'src/store/slides.ts'), 'utf8')
 assert(!slidesSrc.includes('Object.assign(el, props)'), 'updateElement must not mutate the live element')
 assert(slidesSrc.includes('{ ...el, ...props }'), 'updateElement replaces the element so identity-based sync sees chrome')
-const canvasSrc = readFileSync(join(root, 'src/views/Editor/Canvas/index.tsx'), 'utf8')
-assert(canvasSrc.includes('slideElementsSnapEqual'), 'canvas subscribes to an elements-array snapshot, not slide identity')
-assert(canvasSrc.includes('snapSlideElements'), 'canvas snapshots slide.elements before immer overwrites the live slide')
 const textElSrc = readFileSync(join(root, 'src/views/components/element/TextElement/index.tsx'), 'utf8')
 assert(textElSrc.includes('data-text-box-mode'), 'live text boxes expose grow/fit/slot mode')
 assert(textElSrc.includes('data-fixed-height'), 'live text boxes mark explicit fixed height')

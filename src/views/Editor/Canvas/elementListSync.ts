@@ -36,35 +36,11 @@ const isChromeKey = (key: string) => (
 
 export type ElementListSyncAction = 'replace' | 'skip' | 'patch-chrome'
 
-export type SlideElementsSnap = {
-  id: string
-  elements: PPTElement[]
-}
-
-export const snapSlideElements = (slide: Slide | undefined): SlideElementsSnap | undefined => {
-  if (!slide) return undefined
-  return { id: slide.id, elements: slide.elements }
-}
-
-export const slideElementsSnapEqual = (
-  prev: SlideElementsSnap | undefined,
-  next: SlideElementsSnap | undefined,
-  editingId: string,
-) => {
-  if (prev === next) return true
-  if (!prev || !next) return false
-  if (prev.id !== next.id) return false
-  if (prev.elements === next.elements) return true
-  return classifyElementListSync(
-    { id: prev.id, elements: prev.elements } as Slide,
-    { id: next.id, elements: next.elements } as Slide,
-    editingId,
-  ) === 'skip'
-}
+type SlideElements = Pick<Slide, 'id' | 'elements'>
 
 export const classifyElementListSync = (
-  prev: Slide | undefined,
-  next: Slide | undefined,
+  prev: SlideElements | undefined,
+  next: SlideElements | undefined,
   editingId: string,
 ): ElementListSyncAction => {
   if (!next) return 'replace'
@@ -93,13 +69,7 @@ export const classifyElementListSync = (
   return 'replace'
 }
 
-export const isInPlaceEditingContentPatch = (
-  prev: Slide | undefined,
-  next: Slide | undefined,
-  editingId: string,
-) => classifyElementListSync(prev, next, editingId) === 'skip'
-
-export const patchEditingElementChrome = (list: PPTElement[], storeEl: PPTElement): PPTElement[] => {
+const patchEditingElementChrome = (list: PPTElement[], storeEl: PPTElement): PPTElement[] => {
   const index = list.findIndex(el => el.id === storeEl.id)
   if (index < 0) return list
   const el = list[index]
@@ -129,4 +99,31 @@ export const patchEditingElementChrome = (list: PPTElement[], storeEl: PPTElemen
   }
   next[index] = patched
   return next
+}
+
+/**
+ * The active editor owns its draft. Ignore its text echoes and let geometry
+ * through without feeding the draft back into ProseMirror. When ownership
+ * changes, publish the complete stored element even if no further write occurs.
+ */
+export function createCanvasElementSelector() {
+  let owner = ''
+  let source: SlideElements | undefined
+  let displayed: SlideElements | undefined
+
+  return (slide: SlideElements | undefined, editingId: string) => {
+    if (owner === editingId && source?.id === slide?.id && source?.elements === slide?.elements) return displayed
+
+    const next = slide && { id: slide.id, elements: slide.elements }
+    const action = owner === editingId ? classifyElementListSync(source, next, editingId) : 'replace'
+    source = next
+    owner = editingId
+
+    if (action === 'replace' || !next || !displayed) displayed = next
+    else if (action === 'patch-chrome') {
+      const element = next.elements.find(el => el.id === editingId)
+      if (element) displayed = { id: next.id, elements: patchEditingElementChrome(displayed.elements, element) }
+    }
+    return displayed
+  }
 }

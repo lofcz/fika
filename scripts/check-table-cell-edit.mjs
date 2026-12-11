@@ -240,7 +240,7 @@ assert(mixinSrc.includes('.cell:not([data-cell-fill])'), 'theme fill yields to a
 assert(mixinSrc.includes('.cell:not([data-cell-color]) .cell-text') || mixinSrc.includes(':not([data-cell-color]) .cell-text'), 'theme header ink yields to an explicit cell color')
 
 const canvasSrc = readFileSync(join(root, 'src/views/Editor/Canvas/index.tsx'), 'utf8')
-assert(canvasSrc.includes('classifyElementListSync'), 'canvas still classifies in-place editing patches')
+assert(canvasSrc.includes('createCanvasElementSelector'), 'canvas subscribes through the shared editing selector')
 assert(canvasSrc.includes("from './elementListSync'"), 'table style writes are classified outside the canvas component')
 
 const tableEl = (data) => ({
