@@ -80,7 +80,31 @@ try {
     } catch (error) { failures.push(error.message) }
   }
   assert.deepEqual(failures, [])
+  // Replacing an image between decode and the next paint retires the old
+  // bitmap. The final canvas must contain the last source, even on a cache hit.
+  await page.evaluate(async () => {
+    const slides = window.__FIKA_SLIDES__.getState()
+    const frame = () => new Promise(requestAnimationFrame)
+    for (let i = 0; i < 40; i++) {
+      const color = i % 2 ? 'blue' : 'red'
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="${color}"/></svg>`
+      const src = 'data:image/svg+xml,' + encodeURIComponent(svg)
+      slides.setSlides([{ id: 'target', elements: [
+        { id: 'image', type: 'image', src, left: 100, top: 100, width: 200, height: 100, rotate: 0, fixedRatio: false },
+      ] }])
+      slides.updateSlideIndex(0)
+      await frame()
+      if (i % 3 === 0) await frame()
+    }
+  })
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#editable-element-image canvas')
+    if (!canvas || canvas.width !== 200 || canvas.height !== 100) return false
+    const [red, green, blue, alpha] = canvas.getContext('2d').getImageData(5, 5, 1, 1).data
+    return red === 0 && green === 0 && blue === 255 && alpha === 255
+  })
   assert.deepEqual(errors, [])
+  console.log('PASS the final image is painted after rapid source changes')
 } finally {
   await browser.close()
 }

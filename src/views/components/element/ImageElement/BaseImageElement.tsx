@@ -14,7 +14,6 @@ import useFilter from './useFilter'
 import ImageOutline from './ImageOutline/index'
 import ImageBitmapSurface from './ImageBitmapSurface'
 import AnimatedImageControl from './AnimatedImageControl'
-import { useSyncImageBitmapCache } from './useImageBitmap'
 
 export type IBaseImageElementProps = {
   elementInfo: PPTImageElement
@@ -33,7 +32,6 @@ const BaseImageElement = memo((props: IBaseImageElementProps) => {
   const [animatedFormat, setAnimatedFormat] = useState<AnimatedImageFormat | null>(null)
   const [hovered, setHovered] = useState(false)
   const paused = useAnimatedImagePaused(slideId, elementInfo.id)
-  useSyncImageBitmapCache()
 
   const handleAnimatedChange = useCallback((format: AnimatedImageFormat | null) => {
     setAnimatedFormat(prev => (prev === format ? prev : format))

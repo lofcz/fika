@@ -5,6 +5,7 @@ import { Activity, lazy, Suspense, useEffect, useRef } from 'react'
 import { useMainStore, useScreenStore, useSnapshotStore, useSlidesStore } from '@/store'
 import { deleteDiscardedDB } from '@/utils/database'
 import { isPC } from '@/utils/common'
+import { useImageBitmapCache } from '@/hooks/useImageBitmapCache'
 import { importScreen, prefetchScreen } from '@/views/Screen/lazy'
 import Editor from '@/views/Editor/index'
 import { createMynaDocument } from '@/views/Myna/catalog'
@@ -29,6 +30,7 @@ export default function EmbedRoot({ init, snapshotSeeded = false }: IEmbedRootPr
   const _isPC = isPC()
   const presentationOnly = init.viewMode === 'presentation'
   const myna = init.viewMode === 'canva' || init.viewMode === 'myna'
+  useImageBitmapCache()
   const hasSlides = useSlidesStore(s => s.slides.length > 0)
   const setSlides = useSlidesStore(s => s.setSlides)
   const updateSlideIndex = useSlidesStore(s => s.updateSlideIndex)

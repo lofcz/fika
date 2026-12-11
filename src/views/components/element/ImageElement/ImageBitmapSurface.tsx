@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type DragEventHandler } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEventHandler } from 'react'
 import type { ImageMediaState } from '@/types/slides'
 import { useI18nContext } from '@/i18n/useI18nContext'
 import { bindStyles } from '@/utils/cssm'
@@ -12,7 +12,7 @@ import {
 import { useDocumentHidden } from '@/utils/animatedImagePlayback'
 import ImageMediaSlot from './ImageMediaSlot'
 import slotStyles from './ImageMediaSlot.module.scss'
-import { useImageBitmapState } from './useImageBitmap'
+import { useImageBitmap } from './useImageBitmap'
 
 const cxSlot = bindStyles(slotStyles)
 
@@ -56,7 +56,6 @@ const ImageBitmapSurface = memo((props: IImageBitmapSurfaceProps) => {
   const explicitPending = mediaState?.status === 'pending'
   const explicitError = mediaState?.status === 'error'
   const effectiveSrc = explicitPending || explicitError ? '' : src
-  const { bitmap, status } = useImageBitmapState(effectiveSrc)
   const documentHidden = useDocumentHidden()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const fallbackImgRef = useRef<HTMLImageElement>(null)
@@ -75,13 +74,9 @@ const ImageBitmapSurface = memo((props: IImageBitmapSurfaceProps) => {
   const hasAnimatedFrameRef = useRef(false)
   const lastBitmapSrcRef = useRef('')
 
-  const ready = status === 'loaded' && !!bitmap
-  const isPlaying = animate && !!animatedAsset && ready && !paused && !documentHidden
-
-  // Draw the static frame-0 bitmap whenever loaded (or when src changed).
-  useEffect(() => {
+  const paintStaticFrame = useCallback((bitmap: ImageBitmap) => {
     const canvas = canvasRef.current
-    if (!canvas || !bitmap) return
+    if (!canvas) return
     if (hasAnimatedFrameRef.current && lastBitmapSrcRef.current === effectiveSrc) return
     lastBitmapSrcRef.current = effectiveSrc
     if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
@@ -92,7 +87,11 @@ const ImageBitmapSurface = memo((props: IImageBitmapSurfaceProps) => {
     if (!ctx) return
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(bitmap, 0, 0)
-  }, [bitmap, effectiveSrc])
+  }, [effectiveSrc])
+
+  const status = useImageBitmap(effectiveSrc, paintStaticFrame)
+  const ready = status === 'loaded'
+  const isPlaying = animate && !!animatedAsset && ready && !paused && !documentHidden
 
   // Probe whether this image is multi-frame animated (only on active slides).
   useEffect(() => {

@@ -6,6 +6,7 @@ import { useScreenStore, useMainStore, useSnapshotStore, useSlidesStore } from '
 import { LOCALSTORAGE_KEY_DISCARDED_DB } from '@/configs/storage'
 import { deleteDiscardedDB } from '@/utils/database'
 import { isPC } from '@/utils/common'
+import { useImageBitmapCache } from '@/hooks/useImageBitmapCache'
 import { buildStarterPresentation } from '@/configs/starterPresentation'
 import { importScreen, prefetchScreen } from '@/views/Screen/lazy'
 
@@ -28,6 +29,7 @@ const isAudienceMode = new URLSearchParams(window.location.search).get('mode') =
 
 const App = memo(() => {
   const { LL, locale } = useI18nContext()
+  useImageBitmapCache()
   const hasSlides = useSlidesStore(s => s.slides.length > 0)
   const screening = useScreenStore(s => s.screening)
 

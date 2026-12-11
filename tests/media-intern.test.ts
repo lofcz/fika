@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from '@rstest/core'
+import { onImageBitmapEvict, revokeImageBitmapsNotIn } from '../src/utils/imageBitmapCache'
 import {
   collectSlideMediaSrcs,
   internMediaSrc,
@@ -43,6 +44,19 @@ describe('media intern', () => {
     expect(srcs).toHaveLength(3)
     expect(new Set(srcs).size).toBe(1)
     expect(srcs[0]).toBe(PIXEL)
+  })
+
+  it('retains both image cache keys until the last reference leaves the document', async () => {
+    const blob = await internMediaSrc(PIXEL)
+    const retained: ReadonlySet<string>[] = []
+    const unsubscribe = onImageBitmapEvict(keys => retained.push(keys))
+    try {
+      revokeImageBitmapsNotIn([PIXEL])
+      revokeImageBitmapsNotIn([blob])
+      revokeImageBitmapsNotIn([])
+    } finally { unsubscribe() }
+    const aliases = new Set([PIXEL, blob])
+    expect(retained).toEqual([aliases, aliases, new Set()])
   })
 
   it('maps a live blob alias back to its data URL for persistence', async () => {

@@ -1,82 +1,47 @@
-import { useEffect, useState } from 'react'
-import { useSlidesStore } from '@/store'
+import { useLayoutEffect, useState } from 'react'
 import {
   getCachedImageBitmap,
   getCachedPreviewImageBitmap,
   loadImageBitmap,
   loadPreviewImageBitmap,
-  syncImageBitmapsToSlides,
 } from '@/utils/imageBitmapCache'
 
 export type ImageBitmapLoadStatus = 'idle' | 'loading' | 'loaded' | 'error'
 
-export interface ImageBitmapLoadState {
-  bitmap: ImageBitmap | null
-  status: ImageBitmapLoadStatus
-}
+/**
+ * The cache owns the bitmap and may close it as soon as a slide changes.
+ * Paint a borrowed bitmap in the same turn as the lookup. Only the canvas
+ * pixels and the load status survive across React commits.
+ */
+export function useImageBitmap(src: string, paint: (bitmap: ImageBitmap) => void): ImageBitmapLoadStatus {
+  const [result, setResult] = useState<{ src: string; status: 'loaded' | 'error' }>()
 
-const cachedBitmap = (src: string) => (
-  getCachedImageBitmap(src) ?? getCachedPreviewImageBitmap(src) ?? null
-)
-
-export const useImageBitmapState = (src: string): ImageBitmapLoadState => {
-  const [state, setState] = useState<ImageBitmapLoadState>(() => {
-    if (!src) return { bitmap: null, status: 'idle' }
-    const hit = cachedBitmap(src)
-    return hit ? { bitmap: hit, status: 'loaded' } : { bitmap: null, status: 'loading' }
-  })
-
-  useEffect(() => {
-    const setIfChanged = (next: ImageBitmapLoadState) => {
-      setState(prev => (prev.bitmap === next.bitmap && prev.status === next.status ? prev : next))
-    }
-    if (!src) {
-      setIfChanged({ bitmap: null, status: 'idle' })
-      return
-    }
-    const full = getCachedImageBitmap(src)
-    if (full) {
-      setIfChanged({ bitmap: full, status: 'loaded' })
-      return
-    }
-    const thumb = getCachedPreviewImageBitmap(src)
-    if (thumb) setIfChanged({ bitmap: thumb, status: 'loaded' })
-    else setIfChanged({ bitmap: null, status: 'loading' })
-
+  useLayoutEffect(() => {
+    if (!src) return
     let cancelled = false
-    const run = async () => {
-      const preview = thumb ?? await loadPreviewImageBitmap(src)
+    const load = async () => {
+      // Preview lookups also hit a cached full image. Re-read after each
+      // asynchronous decode so an evicted result never crosses into a draw.
+      if (!getCachedPreviewImageBitmap(src)) await loadPreviewImageBitmap(src)
       if (cancelled) return
-      if (preview && !getCachedImageBitmap(src)) {
-        setIfChanged({ bitmap: preview, status: 'loaded' })
+      const full = getCachedImageBitmap(src)
+      const first = full ?? getCachedPreviewImageBitmap(src)
+      if (first) {
+        paint(first)
+        setResult({ src, status: 'loaded' })
       }
-      const next = await loadImageBitmap(src)
+      if (full) return
+
+      await loadImageBitmap(src)
       if (cancelled) return
-      if (next) {
-        setIfChanged({ bitmap: next, status: 'loaded' })
-      } else if (!preview && !getCachedImageBitmap(src)) {
-        setIfChanged({ bitmap: null, status: 'error' })
-      }
+      const bitmap = getCachedImageBitmap(src)
+      if (bitmap) paint(bitmap)
+      if (!first) setResult({ src, status: bitmap ? 'loaded' : 'error' })
     }
-    void run()
-    return () => {
-      cancelled = true
-    }
-  }, [src])
+    void load()
+    return () => { cancelled = true }
+  }, [src, paint])
 
-  return state
-}
-
-export const useImageBitmap = (src: string): ImageBitmap | null => useImageBitmapState(src).bitmap
-
-export const useSyncImageBitmapCache = () => {
-  useEffect(() => {
-    let lastSlides = useSlidesStore.getState().slides
-    syncImageBitmapsToSlides(lastSlides)
-    return useSlidesStore.subscribe(state => {
-      if (state.slides === lastSlides) return
-      lastSlides = state.slides
-      syncImageBitmapsToSlides(lastSlides)
-    })
-  }, [])
+  if (!src) return 'idle'
+  return result?.src === src ? result.status : 'loading'
 }

@@ -78,7 +78,6 @@ import { getFikaLocale } from '@/i18n/locale'
 import message from '@/utils/message'
 import { useI18nContext } from '@/i18n/useI18nContext'
 import { classifyElementListSync, patchEditingElementChrome, snapSlideElements, slideElementsSnapEqual } from './elementListSync'
-import { useSyncImageBitmapCache } from '@/views/components/element/ImageElement/useImageBitmap'
 import { resetAnimatedImagePlaybackForSlide } from '@/utils/animatedImagePlayback'
 import AnimatedImageControlsLayer from './AnimatedImageControlsLayer'
 
@@ -269,7 +268,6 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
   const viewportRatio = useSlidesStore(s => s.viewportRatio)
   const viewportSize = useSlidesStore(s => s.viewportSize)
   const { operateLineColor, operateLineHalo } = useOperateChrome()
-  useSyncImageBitmapCache()
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const viewportWrapperRef = useRef<HTMLDivElement | null>(null)

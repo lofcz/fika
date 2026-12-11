@@ -323,7 +323,9 @@ export const prefetchPreviewImageBitmaps = (srcs: readonly string[]) => {
 }
 
 export const revokeImageBitmapsNotIn = (keep: Iterable<string>) => {
-  const retain = new Set(keep)
+  // The persisted data URL and its session blob share a cache entry.
+  const retain = new Set<string>()
+  for (const src of keep) for (const key of bitmapSrcKeys(src)) retain.add(key)
   for (const entry of [...fulls.values()]) {
     if (!retain.has(entry.src)) dropEntry(entry)
   }
