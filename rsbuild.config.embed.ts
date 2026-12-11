@@ -73,6 +73,9 @@ export default defineConfig({
       }
       config.output ??= {}
       config.output.library = { type: 'module' }
+      // Hosts import the stable entry but cache its lazy assets independently.
+      // Never reuse an earlier release's URL for a different editor chunk.
+      config.output.chunkFilename = 'chunks/[name].[contenthash:10].js'
       // Host bundlers (Rsbuild/Rspack/Vite) parse `new URL("./", import.meta.url)`
       // as a module request and fail with `Can't resolve './'`. Keep the ESM
       // library shape, but do not emit import.meta.url for the runtime base URI.

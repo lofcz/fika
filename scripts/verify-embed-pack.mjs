@@ -36,6 +36,7 @@ const REQUIRED = [
   'docs/AGENTIC_BRIDGE.md',
   'docs/EMBED.md',
   'dist/layout/utils/resizeDeck.js',
+  'dist/layout/utils/textInset.js',
   'dist/types/utils/resizeDeck.d.ts',
   'dist/text/index.js',
   'dist/text/index.d.ts',
@@ -157,6 +158,11 @@ function assertTarball(tarball) {
 
   for (const rel of REQUIRED) {
     assert(files.has(rel), `tarball missing ${rel}`)
+  }
+  const scripts = [...files].filter(file => file.startsWith('dist/embed/chunks/') && file.endsWith('.js'))
+  assert(scripts.length > 0, 'tarball missing lazy editor scripts')
+  for (const script of scripts) {
+    assert(/\.[a-f0-9]{10}\.js$/.test(script), `lazy editor script needs a content hash: ${script}`)
   }
   const leakedTarball = [...files].filter(rel => FORBIDDEN_ARTIFACT_RE.test(rel))
   assert(
