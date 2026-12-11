@@ -33,6 +33,9 @@ export default (
     const eventMods = eventModifierKeys(e)
     const ctrlKeyState = keyboardStore.ctrlKeyState || eventMods.ctrl
     const ctrlOrShiftKeyActive = keyboardStore.ctrlKeyState || keyboardStore.shiftKeyState || eventMods.ctrl || eventMods.shift
+    // Editing moves focus to the field during mousedown. Letting the browser
+    // then focus the hit area drops keystrokes until the next paint.
+    if (andEdit && e.type === 'mousedown') e.preventDefault()
     const editPatch = andEdit
       ? { editingElementId: element.id, disableHotkeys: true as const }
       : null

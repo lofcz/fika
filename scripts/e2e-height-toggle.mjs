@@ -146,8 +146,12 @@ async function clickBox(page, i) {
 }
 
 async function typeInto(page, i, text) {
+  const box = page.locator('[class*=viewport-wrapper] [data-live-box]').nth(i)
+  // A transient blur can lose early keystrokes while the next animation frame is pending.
+  await box.evaluate(el => el.addEventListener('focusout', () => { el.dataset.lostFocus = 'yes' }, { once: true }))
   await clickBox(page, i)
   await page.keyboard.type(text, { delay: 15 })
+  if (await box.getAttribute('data-lost-focus')) throw new Error('Text lost focus between clicking and typing')
   await sleep(150)
 }
 
