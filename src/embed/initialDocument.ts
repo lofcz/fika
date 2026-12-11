@@ -3,6 +3,7 @@ import type { FikaDocument } from './types'
 import type { FikaDeckViewport } from './agentic/types'
 import { inferViewportFromSlides } from './inferViewport'
 import { repairDuplicateElementIds } from '@/utils/repairElementIds'
+import { repairTextInsets } from '@/utils/textInset'
 
 export type FikaInitialDocument = FikaDocument & { viewport?: Partial<FikaDeckViewport> }
 
@@ -20,7 +21,7 @@ export function applyDocumentToStores(document: FikaInitialDocument): void {
   const viewport = inferViewportFromSlides(document.slides, document.viewport) ?? document.viewport
   store.applyDocument({
     title: document.title,
-    slides: repairDuplicateElementIds(document.slides),
+    slides: repairTextInsets(repairDuplicateElementIds(document.slides)),
     theme: document.theme,
     replaceTheme: true,
     slideIndex: 0,

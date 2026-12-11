@@ -42,6 +42,7 @@ import type { FikaAgentApi, FikaAgentCapability, FikaAgentCommand, FikaAudioElem
 import { assertColorFields, assertElementPatch, assertImageMediaState, assertIndexInRange, assertPositiveNumber, fromApiInsertSlideIndex, fromApiSlideIndex, toApiSlideIndex } from './validators';
 import { beginScreening, exitScreening } from '@/utils/screening';
 import { repairDuplicateElementIds } from '@/utils/repairElementIds';
+import { withStoredTextInsets } from '@/utils/textInset';
 import { instantiateTemplateSlides } from '@/utils/instantiateTemplateSlides';
 type Stores = ReturnType<typeof createStores>;
 type Handler = (payload: unknown, command: FikaAgentCommand) => unknown | Promise<unknown>;
@@ -678,7 +679,7 @@ function updateElementAt(stores: Stores, slideIndex: number, elementIndex: numbe
   assertElementPatch(patch, element);
   stores.slides.updateElement({
     id: element.id,
-    props: clonePatch(patch),
+    props: withStoredTextInsets(clonePatch(patch)),
     slideId: slide.id
   });
   return clonePlain(stores.slides.slides[slideIndex].elements[elementIndex]);
@@ -888,13 +889,13 @@ function resolveShapePreset(input: FikaCreateShapeInput = {}): ShapePoolItem | u
 function normalizeShapeText(theme: SlideTheme, ...patches: Array<Partial<ShapeText> | undefined>): PPTShapeElement['text'] | undefined {
   const text = Object.assign({}, ...patches.filter(Boolean)) as Partial<ShapeText>;
   if (!Object.keys(text).length) return undefined;
-  return {
+  return withStoredTextInsets({
     content: text.content ?? '',
     defaultFontName: text.defaultFontName ?? theme.fontName,
     defaultColor: text.defaultColor ?? theme.fontColor,
     align: text.align ?? 'top',
     ...text
-  };
+  });
 }
 function normalizeShapeFillPatch(fill: FikaShapeFillInput): FikaShapePatch {
   if (typeof fill === 'string') return {

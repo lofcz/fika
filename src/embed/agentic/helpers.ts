@@ -8,6 +8,7 @@ import type { Broken2LineDirection, LinePoint, LineStyleType, ChartType, Note, N
 import type { FikaAudioElementPatch, FikaCommandIssue, FikaCommandType, FikaCreateAudioInput, FikaElementTransformPatch, FikaLatexElementInput, FikaMediaAsset, FikaMediaAssetInput, FikaMediaAssetKind, FikaNoteInput, FikaNotePatch, FikaNoteReplyInput, FikaTableElementPatch } from './types';
 import { assertColorFields, assertElementCreateInput, assertElementDimensions, assertElementType, assertId, assertIdList, assertInsertIndex, assertOptionalId, assertPositiveNumber, assertString } from './validators';
 import { DEFAULT_THEME_COLORS } from '@/configs/theme';
+import { withStoredTextInsets } from '@/utils/textInset';
 import { DEFAULT_TABLE_CELL_MIN_HEIGHT, DEFAULT_TABLE_CELL_WIDTH, DEFAULT_TABLE_COL_COUNT, DEFAULT_TABLE_OUTLINE, DEFAULT_TABLE_ROW_COUNT, DEFAULT_TABLE_THEME } from '@/configs/table';
 const CANONICAL_COMMAND_TYPE_RE = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 const DEFAULT_CHART_THEME_COLORS = [...DEFAULT_THEME_COLORS];
@@ -556,11 +557,11 @@ export function normalizeElement(element: Partial<PPTElement> & {
     height: sizedElement.height ?? 100,
     rotate: sizedElement.rotate ?? 0
   };
-  const normalized = clonePlain({
+  const normalized = withStoredTextInsets(clonePlain({
     ...base,
     ...elementWithDefaults,
     id: element.id || base.id
-  } as PPTElement);
+  } as PPTElement));
   assertElementCreateInput(normalized);
   return normalized;
 }
