@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const DEV_URL = 'http://127.0.0.1:5173/'
+const DEV_URL = process.env.FIKA_TEST_URL || 'http://127.0.0.1:5173/'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 const CHART_TYPES = ['bar', 'column', 'line', 'area', 'scatter', 'pie', 'ring', 'radar']
@@ -418,7 +418,10 @@ try {
     if (type !== 'bar') await addSlide(page)
     await insertChart(page, type)
     const paint = await waitFidelity(page, p => (
-      p.liveType === type && !p.pending && p.mae < MAE_MAX
+      // Animated charts can already pass the average color comparison
+      // before their paths have reached the final geometry.
+      p.liveType === type && !p.pending && p.mae < MAE_MAX && p.corr > CORR_MIN
+        && p.xCorr > PROFILE_MIN && (type !== 'ring' && type !== 'pie' || p.yCorr > PROFILE_MIN)
     ))
     byType[type] = paint
     const ids = typeCase[type]
