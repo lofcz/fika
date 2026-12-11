@@ -3,7 +3,7 @@ import { selectInsertedElements } from '@/utils/selectInsertedElements'
 import { WorkspaceLabelsPanel } from './WorkspaceLabels'
 import MynaPageLayoutControls from './MynaPageLayoutControls'
 import { useI18nContext } from '@/i18n/useI18nContext'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { nanoid } from 'nanoid'
 import { LayoutTemplate, Shapes, Type, Upload, Palette, Layers, Plus, Copy, Trash2, ChevronLeft, ChevronRight, Download, SlidersHorizontal, Search, Maximize, Images, GalleryVerticalEnd } from 'lucide-react'
 import { useMainStore, useSlidesStore } from '@/store'
@@ -28,7 +28,7 @@ import { getMynaFormats, getMynaTemplates, createMynaPage, createMynaTextPair, v
 import MynaDownload from './MynaDownload'
 import MynaDrawer from './MynaDrawer'
 import MynaHeader from './MynaHeader'
-import MynaZoomControl from './MynaZoomControl'
+import MynaZoomControl, { fitMynaPages } from './MynaZoomControl'
 import MynaViewSettings from './MynaViewSettings'
 import { useMynaViewStore } from './viewStore'
 import MynaAssetsPanel from './MynaAssetsPanel'
@@ -39,11 +39,19 @@ import styles from './myna.module.scss'
 const cx = bindStyles(styles)
 type PanelId = 'templates' | 'elements' | 'text' | 'uploads' | 'styles' | 'layers' | 'assets' | 'pages'
 
-export default function MynaWorkspace() {
+export default function MynaWorkspace({ fitPagesOnMount = false }: { fitPagesOnMount?: boolean }) {
   recordRender('MynaWorkspace')
   const { LL, locale } = useI18nContext()
   const t = LL.myna
   const mynaView = useMynaViewStore()
+  // Only the standalone showcase requests an overview. Its lazy canvas has
+  // registered the fit handler by the time the workspace effect runs.
+  const initialFit = useRef(fitPagesOnMount)
+  useEffect(() => {
+    if (!initialFit.current) return
+    initialFit.current = false
+    fitMynaPages()
+  }, [])
   const PANELS = [
   { id: 'templates', label: t.design(), icon: LayoutTemplate },
   { id: 'elements', label: t.elements(), icon: Shapes },

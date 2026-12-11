@@ -177,6 +177,10 @@ export default (canvasRef: { current: HTMLElement | null }) => {
       if (!next) return
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
       rafRef.current = 0
+      // The first ResizeObserver notification may still be pending. A fit
+      // has already positioned this size and must not be recentered by it.
+      lastCanvasWidthRef.current = canvas.clientWidth
+      lastCanvasHeightRef.current = canvas.clientHeight
       const main = useMainStore.getState()
       const slides = useSlidesStore.getState()
       const percentage = occupancyForTargetZoom(next.scale * 100, canvas.clientWidth, canvas.clientHeight, slides.viewportSize, slides.viewportRatio)

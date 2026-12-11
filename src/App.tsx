@@ -12,7 +12,6 @@ import { importScreen, prefetchScreen } from '@/views/Screen/lazy'
 
 import Editor from './views/Editor/index'
 import { createSchoolShowcase } from './views/Myna/schoolShowcase'
-import { fitMynaPages } from './views/Myna/MynaZoomControl'
 import Mobile from './views/Mobile/index'
 import FullscreenSpin from '@/components/FullscreenSpin'
 import ScreenShell from '@/views/Screen/ScreenShell'
@@ -57,13 +56,6 @@ const App = memo(() => {
   }, [])
 
   useEffect(() => {
-    if (!isMynaMode || !hasSlides) return
-    let second = 0
-    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => fitMynaPages()) })
-    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second) }
-  }, [hasSlides])
-
-  useEffect(() => {
     if (import.meta.env.MODE !== 'development') {
       window.onbeforeunload = () => false
     }
@@ -101,7 +93,7 @@ const App = memo(() => {
   return (
     <>
       <Activity mode={screening ? 'hidden' : 'visible'}>
-        {isMynaMode ? <Editor myna /> : _isPC ? <Editor /> : <Mobile />}
+        {isMynaMode ? <Editor myna fitPagesOnMount /> : _isPC ? <Editor /> : <Mobile />}
       </Activity>
       {screening ? (
         <Suspense fallback={<ScreenShell />}>

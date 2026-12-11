@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { chromium } from 'playwright'
+import { PDFDocument } from '@cantoo/pdf-lib'
 const base = process.env.FIKA_TEST_URL || 'http://127.0.0.1:5178'
 const browser = await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, acceptDownloads: true })
@@ -87,7 +88,9 @@ try {
   await page.locator('.myna-download').getByRole('button', { name: 'Download', exact: true }).click()
   await (await pdfPromise).saveAs('output/myna/export.pdf')
   const pdf = await readFile('output/myna/export.pdf')
-  assert.equal(pdf.subarray(0, 8).toString(), '%PDF-1.4')
+  const exported = await PDFDocument.load(pdf)
+  assert.equal(exported.getPageCount(), 3)
+  for (const sheet of exported.getPages()) assert.deepEqual(sheet.getSize(), { width: 810, height: 1440 })
   // Poppler is an optional independent parser; the browser path always runs.
   try {
     const info = execFileSync('pdfinfo', ['output/myna/export.pdf'], { encoding: 'utf8' })

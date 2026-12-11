@@ -219,7 +219,12 @@ const syncRightPanelToWidth = (width: number) => {
   useMainStore.getState().applyRightPanelAuto(width, NARROW_RIGHT_PANEL_PX)
 }
 
-const Editor = memo(({ myna = false }: { myna?: boolean }) => {
+interface EditorProps {
+  myna?: boolean
+  fitPagesOnMount?: boolean
+}
+
+const Editor = memo(({ myna = false, fitPagesOnMount }: EditorProps) => {
   const dialogForExport = useMainStore(s => s.dialogForExport)
   const showSelectPanel = useMainStore(s => s.showSelectPanel)
   const showSearchPanel = useMainStore(s => s.showSearchPanel)
@@ -420,7 +425,7 @@ const Editor = memo(({ myna = false }: { myna?: boolean }) => {
             resetKey={myna}
           >
             <Suspense fallback={null}>
-              <MynaWorkspace />
+              <MynaWorkspace fitPagesOnMount={fitPagesOnMount} />
             </Suspense>
           </LazyChunkBoundary>
         ) : <Group
@@ -572,6 +577,6 @@ const Editor = memo(({ myna = false }: { myna?: boolean }) => {
   )
 })
 
-export default function EditorWithCreationDefaults({ myna = false }: { myna?: boolean }) {
-  return <FixedTextCreationContext.Provider value={myna}><Editor myna={myna} /></FixedTextCreationContext.Provider>
+export default function EditorWithCreationDefaults(props: EditorProps) {
+  return <FixedTextCreationContext.Provider value={!!props.myna}><Editor {...props} /></FixedTextCreationContext.Provider>
 }
