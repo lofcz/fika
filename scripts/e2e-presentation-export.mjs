@@ -13,6 +13,7 @@ import JSZip from 'jszip'
 import { PDFDocument, PDFName, PDFRawStream } from '@cantoo/pdf-lib'
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const embedDir = resolve(process.env.FIKA_EMBED_DIST ?? join(root, 'dist/embed'))
 const require = createRequire(import.meta.url)
 const temp = await mkdtemp(join(tmpdir(), 'fika-export-'))
 const imports = {}
@@ -31,7 +32,7 @@ const server = createServer(async (req, res) => {
       res.end(`<script type="importmap">${JSON.stringify({ imports })}</script><link rel="stylesheet" href="/fika-assets/fika-embed.css"><div id="host" style="height:800px"></div><script type="module">window.fika = await import('/fika-assets/fika-embed.js')</script>`)
       return
     }
-    const file = path.startsWith('/vendor/') ? join(temp, path.slice(8)) : join(root, 'dist/embed', path.replace(/^\/fika-assets\//, ''))
+    const file = path.startsWith('/vendor/') ? join(temp, path.slice(8)) : join(embedDir, path.replace(/^\/fika-assets\//, ''))
     const types = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', json: 'application/json', png: 'image/png' }
     res.setHeader('Content-Type', types[file.split('.').pop()] || 'application/octet-stream')
     res.end(await readFile(file))
@@ -88,10 +89,20 @@ try {
     // First export is deliberately before any editor mount.
     const first = await window.fika.exportPresentationPptx(deck, options)
     const { controller } = await window.fika.mountFika(document.getElementById('host'), { document: structuredClone(deck), locale: 'en', assetBaseUrl: '/fika-assets', exportMetadata })
-    await new Promise(resolve => setTimeout(resolve, 500))
     const defaultFont = controller.getDocument().theme.fontName
     const calibriFaces = await Promise.all(['400', '700', 'italic 400', 'italic 700'].map(style => document.fonts.load(`${style} 16px Calibri`)))
     if (calibriFaces.some(faces => faces.length === 0)) throw new Error('Bundled Calibri fallback is missing')
+    // The editable text measures itself on first paint. Its ResizeObserver
+    // writes the fitted height on a later frame, independently of any export.
+    // Take the isolation snapshot only once the store agrees with the DOM.
+    const deadline = performance.now() + 15000
+    while (true) {
+      await new Promise(requestAnimationFrame)
+      const box = document.querySelector('#editable-element-text [data-live-box]')
+      if (box?.offsetHeight && box.querySelector('.ProseMirror') &&
+          box.offsetHeight === controller.getDocument().slides[0].elements[0].height) break
+      if (performance.now() > deadline) throw new Error('Editor text height did not settle before export')
+    }
     const before = JSON.stringify(controller.getDocument())
     const stress = { ...deck, slides: Array.from({ length: 24 }, (_, i) => ({ ...deck.slides[0], id: `stress-${i}`, elements: Array.from({ length: 40 }, (_, n) => ({ ...deck.slides[0].elements[0], id: `t-${i}-${n}`, top: n * 5, content: `<p>Editable stress ${i}/${n}</p>` })) })) }
     let heartbeat = 0, maxGap = 0, lastTick = performance.now()
