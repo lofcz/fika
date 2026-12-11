@@ -37,7 +37,7 @@ const AudioElement = memo((props: IAudioElementProps) => {
   const isSelected = activeElementIdList.includes(props.elementInfo.id) && activeElementIdList.length === 1
   const isCompact = isCompactAudioBox(props.elementInfo.width, props.elementInfo.height)
   const { teleportTo, teleportDisabled } = useMediaPlayerTeleport(() => props.elementInfo.id, isSelected)
-  const { synthesizing, displayPoster, persistPoster } = useMediaPoster(() => props.elementInfo)
+  const { synthesizing } = useMediaPoster(elementInfo)
 
   const onLoopChange = useCallback((value: boolean) => {
     updateElement({
@@ -59,7 +59,7 @@ const AudioElement = memo((props: IAudioElementProps) => {
       width={elementInfo.width}
       height={elementInfo.height}
       src={elementInfo.src}
-      poster={displayPoster}
+      poster={elementInfo.poster}
       loop={elementInfo.loop}
       color={elementInfo.color}
       compact={isCompact}
@@ -69,7 +69,6 @@ const AudioElement = memo((props: IAudioElementProps) => {
       interactive={isSelected}
       synthesizing={synthesizing}
       onUpdateLoop={onLoopChange}
-      onPoster={persistPoster}
     />
   )
 

@@ -21,7 +21,7 @@ const ScreenVideoElement = memo((props: IScreenVideoElementProps) => {
   const inCurrentSlide = currentSlide?.id === slideId
   const capture = useContext(SlideCaptureContext)
   const renderPlayer = inCurrentSlide || capture
-  const { persistPoster } = useMediaPoster(() => props.elementInfo, () => slideId || undefined)
+  const { persistPoster } = useMediaPoster(elementInfo, slideId || undefined)
 
   return (
     <div

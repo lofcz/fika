@@ -32,7 +32,7 @@ const VideoElement = memo((props: IVideoElementProps) => {
   const activeElementIdList = useMainStore(s => s.activeElementIdList)
   const isSelected = activeElementIdList.includes(props.elementInfo.id) && activeElementIdList.length === 1
   const { teleportTo, teleportDisabled } = useMediaPlayerTeleport(() => props.elementInfo.id, isSelected)
-  const { persistPoster } = useMediaPoster(() => props.elementInfo)
+  const { persistPoster } = useMediaPoster(elementInfo)
 
   const handleSelectElement = useCallback((e: MouseEvent | TouchEvent, canMove = true) => {
     if (props.elementInfo.lock) return

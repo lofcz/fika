@@ -1,4 +1,4 @@
-import { normalizeSlideElement, normalizeSlideUpdate, normalizeSlides } from '@/utils/slideModel'
+import { applyElementPatch, normalizeSlideUpdate, normalizeSlides } from '@/utils/slideModel'
 import { drainCommitQueue } from '@/utils/commitQueue'
 import { liveEditorIds } from '@/utils/prosemirror/caret'
 import { clonePlain } from '@/utils/clonePlain'
@@ -577,7 +577,7 @@ export const useSlidesStore = create<SlidesStore>()(
         const nextSlide = state.slides[nextIndex]
         if (!nextSlide) return
         nextSlide.elements = reconcileFrameTransforms(nextSlide.elements, nextSlide.elements.map(el => (
-          elIdList.includes(el.id) ? normalizeSlideElement({ ...el, ...props } as PPTElement) : el
+          elIdList.includes(el.id) ? applyElementPatch(el, props) : el
         )))
       })
       markSourcePackageDirty()

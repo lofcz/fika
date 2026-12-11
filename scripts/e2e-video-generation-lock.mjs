@@ -41,7 +41,7 @@ try {
       await gate
       await route.fulfill({ status: 200, contentType: 'video/webm', body: Buffer.from(recording, 'base64') })
     })
-    await page.evaluate(url => {
+    const suppliedPoster = await page.evaluate(url => {
       const slides = window.__FIKA_SLIDES__.getState()
       const poster = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="gray"/></svg>')
       slides.setSlides([0, 1].map(i => ({ id: `poster-${i}`, elements: [0, 1].map(j => ({
@@ -51,10 +51,14 @@ try {
       const main = window.__FIKA_MAIN__.getState()
       main.setActiveElementIdList(['video-0-0'])
       main.setEditorareaFocus(true)
+      return poster
     }, url)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await page.evaluate(() => window.__FIKA_MAIN__.getState().setToolbarState('elStyle'))
     const before = await page.evaluate(() => window.__FIKA_SLIDES__.getState().slides)
+    for (const video of before[0].elements) {
+      assert.equal(video.poster, suppliedPoster, 'Reloading media with the same id keeps its supplied poster')
+    }
     await page.getByRole('button', { name: 'Generate preview automatically', exact: true }).click()
     await page.waitForFunction(() => !!document.querySelector('video[style*="-9999px"]'))
     await page.evaluate(() => {

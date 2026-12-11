@@ -23,6 +23,17 @@ export function normalizeSlideElement(element: PPTElement): PPTElement {
   return element
 }
 
+/** Only a partial source edit can make an inherited poster stale. A complete
+ * document (including undo) already owns the correct poster for each source. */
+export function applyElementPatch(element: PPTElement, patch: Partial<PPTElement>): PPTElement {
+  const next = { ...element, ...patch } as PPTElement
+  if ((next.type === 'video' || next.type === 'audio') && 'src' in element &&
+      next.src !== element.src && !('poster' in patch)) {
+    next.poster = ''
+  }
+  return normalizeSlideElement(next)
+}
+
 function normalizeSlideContent(slide: Slide): Slide {
   const elements = mapChanged(slide.elements ?? [], normalizeSlideElement)
   return elements === slide.elements ? slide : { ...slide, elements }

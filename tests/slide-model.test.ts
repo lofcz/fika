@@ -77,6 +77,25 @@ describe('normalizeSlides', () => {
   })
 })
 
+describe('media source updates', () => {
+  it('invalidates an old cover only for a new source without its own poster, even off screen', () => {
+    const store = useSlidesStore.getState()
+    const base = { left: 0, top: 0, width: 200, height: 100, rotate: 0, autoplay: false, src: 'first', poster: 'cover' }
+    store.setSlides([{ id: 'active', elements: [] }, { id: 'media', elements: [
+      { ...base, id: 'video', type: 'video' },
+      { ...base, id: 'audio', type: 'audio', fixedRatio: false, color: '#000000', loop: false },
+    ] }])
+    const target = { slideId: 'media', id: ['video', 'audio'] }
+    const media = () => useSlidesStore.getState().slides[1].elements
+    store.updateElement({ ...target, props: { src: 'first', top: 20 } })
+    for (const element of media()) expect(element).toMatchObject({ src: 'first', poster: 'cover' })
+    store.updateElement({ ...target, props: { src: 'second' } })
+    for (const element of media()) expect(element).toMatchObject({ src: 'second', poster: '' })
+    store.updateElement({ ...target, props: { src: 'third', poster: 'art' } })
+    for (const element of media()) expect(element).toMatchObject({ src: 'third', poster: 'art' })
+  })
+})
+
 describe('copying slides and elements', () => {
   it('scopes frame, group, note and animation ids to each page, and links to the whole batch', () => {
     const source = ['one', 'two'].map((id, i): Slide => ({

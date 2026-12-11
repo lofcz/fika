@@ -23,7 +23,7 @@ const ScreenAudioElement = memo((props: IScreenAudioElementProps) => {
   const capture = useContext(SlideCaptureContext)
   const renderPlayer = inCurrentSlide || capture
   const isCompact = isCompactAudioBox(props.elementInfo.width, props.elementInfo.height)
-  const { synthesizing } = useMediaPoster(() => props.elementInfo, () => slideId || undefined)
+  const { synthesizing } = useMediaPoster(elementInfo, slideId || undefined)
 
   return (
     <div
