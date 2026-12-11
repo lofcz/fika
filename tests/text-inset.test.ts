@@ -69,6 +69,21 @@ describe('text insets', () => {
     expect(source).toEqual(original)
   })
 
+  it('replaces an edited text box once and leaves the previous canvas snapshot intact', () => {
+    const store = useSlidesStore.getState()
+    const title = { ...text([0, 0, 0, 0]), fixedHeight: false }
+    store.setSlides([{ id: 's1', elements: [title] }], undefined, { clone: false })
+    const before = useSlidesStore.getState().slides[0]
+    const lock = { id: title.id, props: { fixedHeight: true } }
+    store.updateElement(lock)
+    const after = useSlidesStore.getState().slides[0]
+    expect(after.elements[0]).not.toBe(before.elements[0])
+    expect(before.elements[0]).toMatchObject({ fixedHeight: false })
+    expect(after.elements[0]).toMatchObject({ fixedHeight: true })
+    store.updateElement(lock)
+    expect(useSlidesStore.getState().slides[0]).toBe(after)
+  })
+
   it('normalizes shape text after a partial update without changing other elements', () => {
     const store = useSlidesStore.getState()
     const shape = normalizeElement({ type: 'shape', viewBox: [100, 100], path: 'M0 0H100V100H0Z', fixedRatio: false, fill: '#fff' })

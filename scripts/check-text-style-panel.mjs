@@ -34,6 +34,8 @@ const { classifyElementListSync, createCanvasElementSelector } = await import(
   pathToFileURL(join(root, 'src/views/Editor/Canvas/elementListSync.ts')).href
 )
 
+const { applyElementPatch } = await import(pathToFileURL(join(root, 'src/utils/slideModel.ts')).href)
+
 const failures = []
 function assert(condition, message) {
   if (!condition) failures.push(message)
@@ -142,7 +144,8 @@ const lockCoverBare = applyTextBoxStylePatch(coverTitle, { fixedHeight: true }, 
 assert(lockCoverBare?.props?.vAlign === 'middle', 'locking without an explicit vAlign still persists the resolved middle')
 
 const slideOf = (el) => ({ id: 'slide-1', elements: [el] })
-const lockedTitle = { ...coverTitle, ...lockCoverBare.props }
+const lockedTitle = applyElementPatch(coverTitle, lockCoverBare.props)
+assert(lockedTitle !== coverTitle && !coverTitle.fixedHeight, 'locking must leave the previous canvas snapshot untouched')
 assert(
   classifyElementListSync(slideOf(coverTitle), slideOf(lockedTitle), coverTitle.id) === 'patch-chrome',
   'locking height while editing patches chrome instead of remounting the editor',
@@ -176,9 +179,6 @@ titleAfterFocus(echo, coverTitle.id)
 assert(titleAfterFocus(echo, '').elements === echo.elements, 'deselecting a text box publishes its last text edit')
 assert(titleAfterFocus({ id: 'other', elements: [] }, '').id === 'other', 'selecting another slide replaces the list')
 
-const slidesSrc = readFileSync(join(root, 'src/store/slides.ts'), 'utf8')
-assert(!slidesSrc.includes('Object.assign(el, props)'), 'updateElement must not mutate the live element')
-assert(slidesSrc.includes('{ ...el, ...props }'), 'updateElement replaces the element so identity-based sync sees chrome')
 const textElSrc = readFileSync(join(root, 'src/views/components/element/TextElement/index.tsx'), 'utf8')
 assert(textElSrc.includes('data-text-box-mode'), 'live text boxes expose grow/fit/slot mode')
 assert(textElSrc.includes('data-fixed-height'), 'live text boxes mark explicit fixed height')
