@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useMainStore } from '@/store'
+import { isTypingTarget } from '@/utils/hotkeyTarget'
 import { isAppOwnedEvent } from '@/utils/portal'
 import usePasteTextClipboardData from './usePasteTextClipboardData'
 import usePasteDataTransfer from './usePasteDataTransfer'
@@ -17,7 +18,8 @@ export default () => {
      * Clipboard paste listener
      */
     const pasteListener = (e: ClipboardEvent) => {
-      if (!isAppOwnedEvent(e)) return
+      // A focused field can own the paste while the canvas keeps its selection.
+      if (e.defaultPrevented || isTypingTarget(e.target) || !isAppOwnedEvent(e)) return
       const { editorAreaFocus, thumbnailsFocus, disableHotkeys, readOnly } = useMainStore.getState()
       if (!editorAreaFocus && !thumbnailsFocus) return
       if (disableHotkeys || readOnly) return
