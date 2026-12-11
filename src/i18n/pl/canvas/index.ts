@@ -1,6 +1,9 @@
 import type { NamespaceCanvasTranslation } from '../../i18n-types'
 
 const pl_canvas: NamespaceCanvasTranslation = {
+  slideRenderFailed: 'Nie udało się wyświetlić slajdu.',
+  pageRenderFailed: 'Nie udało się wyświetlić strony.',
+  retry: 'Spróbuj ponownie',
   floatingToolbar: {
     editLatex: 'Edytuj LaTeX',
     editCode: 'Edytuj kod',

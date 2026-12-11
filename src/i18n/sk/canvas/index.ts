@@ -1,6 +1,9 @@
 import type { NamespaceCanvasTranslation } from '../../i18n-types'
 
 const sk_canvas: NamespaceCanvasTranslation = {
+  slideRenderFailed: 'Snímku sa nepodarilo zobraziť.',
+  pageRenderFailed: 'Stránku sa nepodarilo zobraziť.',
+  retry: 'Skúsiť znova',
   floatingToolbar: {
     editLatex: 'Upraviť LaTeX',
     editCode: 'Upraviť kód',

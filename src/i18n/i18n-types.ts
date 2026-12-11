@@ -29,6 +29,18 @@ export type Translations = RootTranslation &
 type RootTranslation = {}
 
 export type NamespaceCanvasTranslation = {
+	/**
+	 * T​h​i​s​ ​s​l​i​d​e​ ​c​o​u​l​d​n​’​t​ ​b​e​ ​d​i​s​p​l​a​y​e​d​.
+	 */
+	slideRenderFailed: string
+	/**
+	 * T​h​i​s​ ​p​a​g​e​ ​c​o​u​l​d​n​’​t​ ​b​e​ ​d​i​s​p​l​a​y​e​d​.
+	 */
+	pageRenderFailed: string
+	/**
+	 * T​r​y​ ​a​g​a​i​n
+	 */
+	retry: string
 	floatingToolbar: {
 		/**
 		 * E​d​i​t​ ​L​a​T​e​X
@@ -6243,6 +6255,18 @@ type DisallowNamespaces = {
 
 export type TranslationFunctions = {
 	canvas: {
+		/**
+		 * This slide couldn’t be displayed.
+		 */
+		slideRenderFailed: () => LocalizedString
+		/**
+		 * This page couldn’t be displayed.
+		 */
+		pageRenderFailed: () => LocalizedString
+		/**
+		 * Try again
+		 */
+		retry: () => LocalizedString
 		floatingToolbar: {
 			/**
 			 * Edit LaTeX

@@ -1,6 +1,9 @@
 import type { BaseTranslation } from '../../i18n-types'
 
 const en_canvas: BaseTranslation = {
+  slideRenderFailed: 'This slide couldn’t be displayed.',
+  pageRenderFailed: 'This page couldn’t be displayed.',
+  retry: 'Try again',
   floatingToolbar: {
     editLatex: 'Edit LaTeX',
     editCode: 'Edit code',

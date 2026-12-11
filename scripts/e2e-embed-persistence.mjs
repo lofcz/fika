@@ -8,10 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { findBun } from './find-bun.mjs'
-import { inflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import JSZip from 'jszip'
-import { PDFDocument, PDFName, PDFRawStream } from '@cantoo/pdf-lib'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const embedDir = resolve(process.env.FIKA_EMBED_DIST ?? join(root, 'dist/embed'))
 const require = createRequire(import.meta.url)
@@ -45,14 +43,91 @@ const browser = await chromium.launch({ headless: true, args: ['--no-proxy-serve
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
 await page.route(/^https?:\/\//, route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
 const errors = []
-page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.stack) })
+page.on('pageerror', error => {
+  errors.push(error.message)
+  if (error.message !== 'test canvas fault') console.error('Browser error:', error.stack)
+})
 page.on('console', msg => {
-  if (msg.type() === 'error') console.error(msg.text())
+  if (msg.type() === 'error' && !msg.text().includes('test canvas fault')) console.error(msg.text())
   if (/two children with the same key/i.test(msg.text())) errors.push(msg.text())
 })
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'commit' })
   await page.waitForFunction(() => window.fika)
+  // Thumbnails use the canvas painter. The editable DOM first sees this
+  // imported slide when the user clicks it, after the insert has succeeded.
+  const inserted = await page.evaluate(async () => {
+    const source = { id: 'legacy', elements: [{
+      type: 'text', id: 'heading', left: 30, top: 60, width: 300, height: 80, rotate: 0,
+      content: '<p>Editable heading</p>', defaultColor: '#222222', defaultFontName: 'Arial',
+      inset: { top: 0, right: 2, bottom: 3, left: 4 },
+    }] }
+    const { controller } = await window.fika.mountFika(document.getElementById('host'), {
+      assetBaseUrl: '/fika-assets', locale: 'en', document: { title: 'Insert', slides: [{ id: 'first', elements: [] }] },
+    })
+    window.insertController = controller
+    const result = await controller.slides.insert({ slides: [source], select: false })
+    if (!result.ok) throw new Error(JSON.stringify(result.errors))
+    return { element: result.data.slides[0].elements[0], original: source.elements[0].inset }
+  })
+  await page.locator('.thumbnail-item').nth(1).click()
+  const heading = page.locator(`#editable-element-${inserted.element.id} .ProseMirror`)
+  await heading.waitFor({ state: 'visible', timeout: 5000 })
+  assert.equal(await heading.textContent(), 'Editable heading')
+  assert.deepEqual(inserted.original, { top: 0, right: 2, bottom: 3, left: 4 })
+  assert.deepEqual(inserted.element.inset, [0, 2, 3, 4])
+  assert.deepEqual(await page.evaluate(() => window.insertController.getDocument().slides[1].elements[0].inset), [0, 2, 3, 4])
+  await page.locator('.thumbnail-item').first().click()
+  await heading.waitFor({ state: 'detached' })
+  // Simulate an unexpected failure while React builds the editable DOM. It
+  // must leave navigation and the in-memory document available for recovery.
+  const beforeFailure = await page.evaluate(id => {
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'setAttribute').value
+    Element.prototype.setAttribute = function (name, value) {
+      if (name === 'id' && value === 'editable-element-' + id) throw new Error('test canvas fault')
+      return original.call(this, name, value)
+    }
+    window.clearCanvasFault = () => { Element.prototype.setAttribute = original }
+    return window.insertController.getDocument()
+  }, inserted.element.id)
+  const failure = page.getByRole('alert').filter({ hasText: 'This slide couldn’t be displayed.' })
+  await page.locator('.thumbnail-item').nth(1).click()
+  await failure.waitFor({ timeout: 5000 })
+  await page.locator('.thumbnail-item').first().click()
+  await page.locator('[data-fika-canvas]').waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.thumbnail-item').nth(1).click()
+  await failure.waitFor({ timeout: 5000 })
+  await page.evaluate(() => window.clearCanvasFault())
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await heading.waitFor({ state: 'visible', timeout: 5000 })
+  assert.deepEqual(await page.evaluate(() => window.insertController.getDocument()), beforeFailure)
+  assert.deepEqual(errors.splice(0), ['test canvas fault', 'test canvas fault'])
+  await page.locator('.thumbnail-item').first().click()
+  await heading.waitFor({ state: 'detached' })
+  console.log('PASS: a failed canvas can be retried or left without replacing the document')
+  const batch = await page.evaluate(async () => {
+    const controller = window.insertController
+    const base = { left: 20, top: 20, width: 240, height: 100, rotate: 0 }
+    const result = await controller.elements.insert({ slideId: 'first', select: false, elements: [
+      { ...base, id: 'child', type: 'text', parentFrameId: 'frame', fixedHeight: true, content: '<p>Child</p>',
+        defaultColor: '#222222', defaultFontName: 'Arial', inset: 0 },
+      { ...base, id: 'frame', type: 'shape', frame: { clipContent: true }, fixedRatio: false,
+        viewBox: [100, 100], path: 'M0 0H100V100H0Z', fill: '#ffffff' },
+    ] })
+    if (!result.ok) throw new Error(JSON.stringify(result.errors))
+    const [child, frame] = result.data.elements
+    const receipt = structuredClone(child)
+    child.inset[0] = 99
+    const saved = controller.getDocument().slides[0].elements
+    controller.destroy()
+    delete window.insertController
+    return { receipt, frame, saved }
+  })
+  assert.equal(batch.receipt.type, 'text')
+  assert.deepEqual(batch.receipt.inset, [0, 0, 0, 0])
+  assert.equal(batch.receipt.parentFrameId, batch.frame.id)
+  assert.deepEqual(batch.saved, [batch.frame, batch.receipt])
+  console.log('PASS: selecting an inserted legacy slide renders editable text and stores tuple insets')
   const review = {
     id: 'review', name: 'Board review', cover: '', origin: 'host',
     description: 'Quarterly financial results', categories: [' Report ', 'Briefing'],
@@ -300,6 +375,7 @@ try {
         slides: [{ id: 'font-test', elements: [{
           id: 'body', type: 'text', left: 50, top: 50, width: 600, height: 80, rotate: 0,
           defaultFontName: 'Inter', defaultColor: '#222222', content: '<p>Editable evidence</p>',
+          inset: { top: 0, right: 2, bottom: 3, left: 4 },
         }, {
           id: 'picture', type: 'image', left: 50, top: 200, width: 120, height: 120, rotate: 0, fixedRatio: true,
           src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yXTkAAAAASUVORK5CYII=',

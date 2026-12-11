@@ -68,6 +68,8 @@ import HitLayer from './HitLayer'
 import LayerStackPanel from './LayerStackPanel'
 import LinkDialog from './LinkDialog'
 import Modal from '@/components/Modal'
+import Button from '@/components/Button'
+import { LazyChunkBoundary } from '@/components/LazyChunkBoundary'
 import { fillPhotoFrame } from '@/views/Myna/photoFrames'
 import { beginPhotoFrameReplacement, loadPhotoFrameImage } from '@/views/Myna/photoFrameUpload'
 import { recordManualImageReplacement } from '@/utils/imageReplace'
@@ -231,7 +233,14 @@ const findViewportWrapper = (from: EventTarget | null, canvas: HTMLElement | nul
   return scoped instanceof HTMLElement ? scoped : null
 }
 
-const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: { className?: string; style?: CSSProperties; allowOverflow?: boolean; mynaView?: MynaViewState }) => {
+interface CanvasProps {
+  className?: string
+  style?: CSSProperties
+  allowOverflow?: boolean
+  mynaView?: MynaViewState
+}
+
+const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: CanvasProps) => {
   recordRender('Canvas')
   const { LL } = useI18nContext()
   const activeElementIdList = useMainStore(s => s.activeElementIdList)
@@ -1055,4 +1064,23 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: { cl
   )
 })
 
-export default Canvas
+// Keep navigation, undo and the live document outside a failed canvas. A new
+// slide or an explicit retry remounts just the drawing surface.
+export default function CanvasWithRecovery(props: CanvasProps) {
+  const slideId = useSlidesStore(state => selectCurrentSlide(state)?.id)
+  const { LL } = useI18nContext()
+  return (
+    <LazyChunkBoundary
+      resetKey={slideId}
+      onError={error => { if (typeof reportError === 'function') reportError(error) }}
+      fallback={retry => (
+        <div className={[cx('canvas-error'), props.className].filter(Boolean).join(' ')} style={props.style}>
+          <div role="alert">{props.mynaView ? LL.canvas.pageRenderFailed() : LL.canvas.slideRenderFailed()}</div>
+          <Button type="primary" onClick={retry}>{LL.canvas.retry()}</Button>
+        </div>
+      )}
+    >
+      <Canvas {...props} />
+    </LazyChunkBoundary>
+  )
+}
