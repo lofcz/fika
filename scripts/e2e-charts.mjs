@@ -312,7 +312,8 @@ try {
 
   await clickBox(page, page.locator('[data-chart-type=bar]'), 'pool bar')
   await page.locator('[data-element-type=chart] [data-chart-type=bar]').waitFor({ timeout: 8000 })
-  const bar = await waitChartPaint(page, p => !p.pending && p.series0 > 8 && p.series1 > 8)
+  // The thumbnail and the lazy SVG renderer paint independently on a cold load.
+  const bar = await waitChartPaint(page, p => !p.pending && p.series0 > 8 && p.series1 > 8 && p.liveSeries0 && p.liveSeries1, 20000)
   rec(11, 'Inserting a bar chart creates a live chart', bar.liveCount >= 1, bar)
   rec(12, 'Live bar chart is tagged bar', bar.liveType === 'bar', bar)
   rec(13, 'Bar thumb rasterizes (not pending)', !bar.pending && bar.ink > 20, bar)
