@@ -22,7 +22,7 @@ import { inferViewportFromSlides } from '../inferViewport';
 import { hasInternedBlobs, rewritePersistableMediaSrcs } from '@/utils/mediaIntern';
 import { flushCommitQueue } from '@/utils/commitQueue';
 import { computeImageAspectFitPatch, findManuallyReplacedElementIdForSlot, isManualImageReplacementProtected } from '@/utils/imageReplace';
-import { clampIndex, cloneElementsWithRemappedIds, clonePatch, clonePlain, cloneSlidesWithRemappedIds, createId, createIssue, createTableCell, ensureElementOnSlide, ensureSlide, findElement, findSlideLinkReferences, insertIndex, isCanonicalCommandType, mergeShapeElement, mergeTheme, needsHfmathForElement, normalizeAnimation, normalizeAudioElement, normalizeAudioPatch, deriveLatexGeometryAsync, normalizeElement, normalizeElementLink, normalizeLatexElement, normalizeLineElement, normalizeNote, normalizeNotePatch, normalizeReply, normalizeShapeElement, normalizeSlide, normalizeTableElementPatch, payloadNeedsHfmath, resolveMediaAsset, toIdList, updateLineElement } from './helpers';
+import { clampIndex, clonePatch, clonePlain, createId, createIssue, createTableCell, ensureElementOnSlide, ensureSlide, findElement, findSlideLinkReferences, insertIndex, isCanonicalCommandType, mergeShapeElement, mergeTheme, needsHfmathForElement, normalizeAnimation, normalizeAudioElement, normalizeAudioPatch, deriveLatexGeometryAsync, normalizeElement, normalizeElementLink, normalizeLatexElement, normalizeLineElement, normalizeNote, normalizeNotePatch, normalizeReply, normalizeShapeElement, normalizeSlide, normalizeTableElementPatch, payloadNeedsHfmath, resolveMediaAsset, toIdList, updateLineElement } from './helpers';
 import { ensureHfmath } from '@/utils/hfmathLazy';
 import { stripThemeInlineStyles } from './themeFormatting';
 import { agentTextToHtmlBreaks } from '@/utils/agentText';
@@ -41,9 +41,7 @@ import { AGENTIC_DOCS, describeAgenticCommand, listAgenticDomains } from './mani
 import type { FikaAgentApi, FikaAgentCapability, FikaAgentCommand, FikaAudioElementPatch, FikaAudioSourceInput, FikaAudioTransformPatch, FikaAnimationCatalog, FikaAnimationSequenceStep, FikaBatchOptions, FikaBridgeEvent, FikaBridgeListener, FikaBridgeState, FikaChartElementPatch, FikaCommandIssue, FikaCommandMeta, FikaCommandResult, FikaCommandType, FikaCreateChartInput, FikaCreateAudioInput, FikaCreateLatexElementInput, FikaCreateShapeInput, FikaCreateTableInput, FikaCreateLineElementInput, FikaDeckDocument, FikaDeckInput, FikaDeckPatch, FikaDeckViewport, FikaApplyThemeOptions, FikaElementFlipInput, FikaInsertElementsInput, FikaInsertSlidesInput, FikaElementMoveInput, FikaElementResizeInput, FikaElementTransformPatch, FikaLatexElementPatch, FikaLineDirectionInput, FikaLineElementPatch, FikaLineStyleInput, FikaMediaAssetInput, FikaMediaAssetKind, FikaNoteInput, FikaNotePatch, FikaNoteReplyInput, FikaReplaceOptions, FikaSearchOptions, FikaSearchResult, FikaSearchResults, FikaSectionRange, FikaSetImageSourcePayload, FikaSetImageStatePayload, FikaShapeFillInput, FikaShapePatch, FikaShapePreset, FikaSlideReference, FikaTableElementPatch, FikaSlideThemePatch, FikaRichTextElement, FikaRichTextParagraphAttrs, FikaRichTextStylePatch, FikaThemeExtractionOptions, FikaVideoPatch, FikaVideoPlaybackPatch, FikaVideoPositionPatch, FikaVideoSizePatch, FikaVideoSourcePatch } from './types';
 import { assertColorFields, assertElementPatch, assertImageMediaState, assertIndexInRange, assertPositiveNumber, fromApiInsertSlideIndex, fromApiSlideIndex, toApiSlideIndex } from './validators';
 import { beginScreening, exitScreening } from '@/utils/screening';
-import { repairDuplicateElementIds } from '@/utils/repairElementIds';
-import { withStoredTextInsets } from '@/utils/textInset';
-import { instantiateTemplateSlides } from '@/utils/instantiateTemplateSlides';
+import { copyElements, copySlides } from '@/utils/copySlides';
 type Stores = ReturnType<typeof createStores>;
 type Handler = (payload: unknown, command: FikaAgentCommand) => unknown | Promise<unknown>;
 type ElementOrderCommand = 'forward' | 'backward' | 'front' | 'back';
@@ -513,7 +511,7 @@ function normalizeDocumentElement(value: unknown, path: string): PPTElement {
 }
 function normalizeDocumentSlides(value: unknown, path: string): Slide[] {
   if (!Array.isArray(value)) throw new AgenticCommandError('InvalidDocument', 'Document slides must be an array', path);
-  return repairDuplicateElementIds(value.map((slideValue, index) => {
+  return value.map((slideValue, index) => {
     const slidePath = `${path}[${index}]`;
     const slide = requireDocumentRecord(slideValue, slidePath);
     if (slide.id !== undefined && typeof slide.id !== 'string') {
@@ -527,15 +525,8 @@ function normalizeDocumentSlides(value: unknown, path: string): Slide[] {
     optionalDocumentArray(slide.notes, `${slidePath}.notes`);
     optionalDocumentArray(slide.animations, `${slidePath}.animations`);
     const elements = (optionalDocumentArray(slide.elements, `${slidePath}.elements`) || []).map((element, elementIndex) => normalizeDocumentElement(element, `${slidePath}.elements[${elementIndex}]`));
-    const normalized = normalizeSlide({ ...slide, elements } as Partial<Slide>, { cloneElements: false });
-    const authored = slide as Partial<Slide>;
-    if (Array.isArray(authored.guides)) normalized.guides = clonePlain(authored.guides);
-    if (Array.isArray(authored.workspaceLabels)) normalized.workspaceLabels = clonePlain(authored.workspaceLabels);
-    if (authored.canvasPosition) normalized.canvasPosition = clonePlain(authored.canvasPosition);
-    if (typeof authored.canvasName === 'string') normalized.canvasName = authored.canvasName;
-    if (typeof authored.sourcePackageId === 'string') normalized.sourcePackageId = authored.sourcePackageId;
-    return normalized;
-  }));
+    return normalizeSlide(slide as Partial<Slide>, elements);
+  });
 }
 function normalizeDocumentTheme(value: unknown, path: string): FikaSlideThemePatch | undefined {
   const theme = optionalDocumentRecord(value, path);
@@ -672,6 +663,12 @@ function updateSlideAt(stores: Stores, slideIndex: number, patch: Partial<Slide>
   stores.slides.updateSlide(options?.clone === false ? patch : clonePlain(patch), slide.id);
   return clonePlain(stores.slides.slides[slideIndex]);
 }
+function insertElement<T extends PPTElement>(stores: Stores, slide: Slide, element: T, options: { index?: number; select?: boolean }): T {
+  const index = insertIndex(options.index, slide.elements.length);
+  const [inserted] = stores.slides.addElement(element, { slideId: slide.id, index });
+  if (options.select !== false) stores.main.setActiveElementIdList([inserted.id]);
+  return clonePlain(inserted) as T;
+}
 function updateElementAt(stores: Stores, slideIndex: number, elementIndex: number, patch: Partial<PPTElement>): PPTElement {
   const slide = stores.slides.slides[slideIndex];
   const element = slide?.elements[elementIndex];
@@ -679,7 +676,7 @@ function updateElementAt(stores: Stores, slideIndex: number, elementIndex: numbe
   assertElementPatch(patch, element);
   stores.slides.updateElement({
     id: element.id,
-    props: withStoredTextInsets(clonePatch(patch)),
+    props: clonePatch(patch),
     slideId: slide.id
   });
   return clonePlain(stores.slides.slides[slideIndex].elements[elementIndex]);
@@ -722,7 +719,7 @@ function replaceElementAt(stores: Stores, slideIndex: number, elementIndex: numb
   const elements = slide.elements.slice();
   elements[elementIndex] = clonePlain(element);
   stores.slides.updateSlide({ elements }, slide.id);
-  return clonePlain(elements[elementIndex]);
+  return clonePlain(stores.slides.slides[slideIndex].elements[elementIndex]);
 }
 function updateElementsWithPatch(stores: Stores, payload: {
   elementId: string | string[];
@@ -889,13 +886,13 @@ function resolveShapePreset(input: FikaCreateShapeInput = {}): ShapePoolItem | u
 function normalizeShapeText(theme: SlideTheme, ...patches: Array<Partial<ShapeText> | undefined>): PPTShapeElement['text'] | undefined {
   const text = Object.assign({}, ...patches.filter(Boolean)) as Partial<ShapeText>;
   if (!Object.keys(text).length) return undefined;
-  return withStoredTextInsets({
+  return {
     content: text.content ?? '',
     defaultFontName: text.defaultFontName ?? theme.fontName,
     defaultColor: text.defaultColor ?? theme.fontColor,
     align: text.align ?? 'top',
     ...text
-  });
+  };
 }
 function normalizeShapeFillPatch(fill: FikaShapeFillInput): FikaShapePatch {
   if (typeof fill === 'string') return {
@@ -1194,12 +1191,9 @@ function readSlide(stores: Stores, payload?: SlideReference | SlideSelectorPaylo
     index
   };
 }
-function normalizeSlideForInsert(slide?: Partial<Slide>): Slide {
-  const cloned = clonePlain(slide || {});
-  return normalizeSlide({
-    ...cloned,
-    elements: (cloned.elements || []).map(element => normalizeElement(element))
-  });
+function normalizeSlideForInsert(slide: Partial<Slide> = {}): Slide {
+  const elements = (slide.elements || []).map(element => normalizeElement(element));
+  return normalizeSlide(slide, elements);
 }
 function normalizeSlidePatch(patch: Partial<Slide>): Partial<Slide> {
   const cloned = clonePlain(patch);
@@ -1247,9 +1241,7 @@ function toUniqueSlideIds(slideId: string | string[]): string[] {
   return uniqueIds;
 }
 function duplicateSlideData(slide: Slide): Slide {
-  return cloneSlidesWithRemappedIds([slide], {
-    preserveExternalSlideLinks: true
-  }).slides[0];
+  return copySlides([slide], { createId }).slides[0];
 }
 function applySlideSelection(stores: Stores, storeIndex: number) {
   const index = clampIndex(storeIndex, stores.slides.slides.length);
@@ -1746,11 +1738,7 @@ export function createAgenticApi(options: {
       stores.slides.setDefaultTurningMode(DEFAULT_TURNING_MODE);
     }
     if (apply === 'append') {
-      const {
-        slides
-      } = cloneSlidesWithRemappedIds(applied.slides, {
-        preserveExternalSlideLinks: true
-      });
+      const { slides } = copySlides(applied.slides, { createId });
       stores.slides.addSlide(slides);
       stores.main.setActiveElementIdList([]);
       stores.main.setActiveGroupElementId('');
@@ -2089,7 +2077,7 @@ export function createAgenticApi(options: {
     syncPlanOnInsert(index, 1);
     stores.slides.addSlide(slide, { index, select: false, keepSectionTag: true });
     if (payload.select !== false) applySlideSelection(stores, index);
-    return clonePlain(slide);
+    return clonePlain(stores.slides.slides[index]);
   });
   register('slides.createFromLayout', async (payload: {
     layoutId: string;
@@ -2234,7 +2222,8 @@ export function createAgenticApi(options: {
       slide: sourceSlide
     } = resolveTemplateSlide(data, payload.slug);
     if (payloadNeedsHfmath(sourceSlide)) await ensureHfmath();
-    const [slide] = instantiateTemplateSlides(normalizeDocumentSlides([sourceSlide], 'template.slides'));
+    const source = normalizeDocumentSlides([sourceSlide], 'template.slides');
+    const { slides: [slide] } = copySlides(source);
     const index = fromApiInsertSlideIndex(payload.index, stores.slides.slides.length);
     syncPlanOnInsert(index, 1);
     stores.slides.addSlide(slide, { index, select: false, keepSectionTag: true });
@@ -2254,8 +2243,9 @@ export function createAgenticApi(options: {
   register('slides.insert', (payload: FikaInsertSlidesInput) => {
     const sourceSlides = Array.isArray(payload.slides) ? payload.slides : [payload.slides];
     if (!sourceSlides.length) throw new Error('At least one slide is required');
-    const cloned = cloneSlidesWithRemappedIds(sourceSlides, {
-      preserveExternalSlideLinks: payload.preserveExternalSlideLinks
+    for (const slide of sourceSlides) assertColorFields(slide, 'slide');
+    const cloned = copySlides(sourceSlides, {
+      createId, preserveExternalSlideLinks: payload.preserveExternalSlideLinks ?? false
     });
     const apiIndex = payload.index !== undefined
       ? payload.index
@@ -2267,7 +2257,7 @@ export function createAgenticApi(options: {
     stores.slides.addSlide(cloned.slides, { index, select: false, keepSectionTag: true });
     if (payload.select !== false) applySlideSelection(stores, index);
     return {
-      slides: cloned.slides,
+      slides: clonePlain(stores.slides.slides.slice(index, index + cloned.slides.length)),
       remap: {
         slideIds: cloned.slideIdMap,
         elementIds: cloned.elementIdMap,
@@ -2331,7 +2321,7 @@ export function createAgenticApi(options: {
     syncPlanOnInsert(toIndex, 1);
     stores.slides.addSlide(duplicated, { index: toIndex, select: false, keepSectionTag: true });
     if (payload.select !== false) applySlideSelection(stores, toIndex);
-    return duplicated;
+    return clonePlain(stores.slides.slides[toIndex]);
   });
   register('slides.move', (payload: SlideSelectorPayload & {
     toIndex: number;
@@ -2442,44 +2432,29 @@ export function createAgenticApi(options: {
     };
     select?: boolean;
   }) => {
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
     if (needsHfmathForElement(payload.element)) await ensureHfmath();
     const element = normalizeElement(payload.element, stores.slides.theme);
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, payload);
   });
   register('elements.insert', (payload: FikaInsertElementsInput) => {
     const sourceElements = Array.isArray(payload.elements) ? payload.elements : [payload.elements];
     if (!sourceElements.length) throw new Error('At least one element is required');
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
-    const cloned = cloneElementsWithRemappedIds(sourceElements, payload.animations || [], {
-      offset: payload.offset,
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    assertColorFields(sourceElements, 'elements');
+    const cloned = copyElements(sourceElements, payload.animations, {
+      createId, offset: payload.offset,
       preserveExternalSlideLinks: payload.preserveExternalSlideLinks,
       slideIdMap: payload.slideIdMap
     });
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, ...cloned.elements);
-    const animations = [...(slide.animations || []), ...cloned.animations];
-    updateSlideAt(stores, slideIndex, {
-      elements,
-      animations
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList(cloned.elements.map(element => element.id));
+    const inserted = stores.slides.addElement(cloned.elements, {
+      slideId: slide.id, index: insertIndex(payload.index, slide.elements.length), animations: cloned.animations
+    });
+    if (payload.select !== false) stores.main.setActiveElementIdList(inserted.map(element => element.id));
     return {
       slideId: slide.id,
-      elements: cloned.elements,
-      animations: cloned.animations,
+      elements: clonePlain(inserted),
+      animations: clonePlain(cloned.animations),
       remap: {
         slideIds: payload.slideIdMap,
         elementIds: cloned.elementIdMap,
@@ -2837,18 +2812,9 @@ export function createAgenticApi(options: {
     return replaceElementAt(stores, found.slideIndex, found.elementIndex, element) as PPTShapeElement;
   };
   const createShapeOnSlide = (payload: FikaCreateShapeInput = {}) => {
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
     const element = createShapeElementFromInput(payload);
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, payload);
   };
   register('shapes.presets', (payload: {
     categoryKey?: FikaShapePreset['categoryKey'] | 'rect';
@@ -2924,19 +2890,10 @@ export function createAgenticApi(options: {
     return element.type === 'latex' ? clonePlain(element) : null;
   });
   register('latex.create', async (payload: FikaCreateLatexElementInput) => {
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
     if (needsHfmathForElement({ ...payload.element, type: 'latex' })) await ensureHfmath();
     const element = normalizeLatexElement(payload.element);
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, payload);
   });
   register('latex.update', async (payload: {
     elementId: string;
@@ -3054,10 +3011,7 @@ export function createAgenticApi(options: {
     element?: Partial<PPTTextElement>;
     select?: boolean;
   } = {}) => {
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
     if (payload.element?.content == null && payload.content == null) warnLiteralHtml(payload.markdown, 'payload.markdown');
     const rawHtmlContent = payload.element?.content ?? payload.content;
     const resolvedContent = rawHtmlContent != null ? agentTextToHtmlBreaks(rawHtmlContent) : payload.markdown != null ? applyTextRunStyle(await markdownToHtml(payload.markdown), payload.style) : '';
@@ -3068,13 +3022,7 @@ export function createAgenticApi(options: {
       defaultFontName: payload.element?.defaultFontName ?? payload.style?.fontName ?? stores.slides.theme.fontName ?? '',
       defaultColor: payload.element?.defaultColor ?? payload.style?.color ?? stores.slides.theme.fontColor ?? '#000000'
     }) as PPTTextElement;
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, payload);
   });
   register('text.update', (payload: {
     elementId: string;
@@ -3195,18 +3143,9 @@ export function createAgenticApi(options: {
     return element.type === 'line' ? clonePlain(element) : null;
   });
   register('lines.create', (payload: FikaCreateLineElementInput) => {
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
     const element = normalizeLineElement(payload.element);
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, payload);
   });
   register('lines.update', (payload: {
     elementId: string;
@@ -3364,10 +3303,7 @@ export function createAgenticApi(options: {
       element: elementInput,
       ...tableInput
     } = payload;
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, slideId, stores.slides.slideIndex);
     const elementPayload = {
       ...tableInput,
       ...(elementInput || {}),
@@ -3376,13 +3312,7 @@ export function createAgenticApi(options: {
       type: 'table';
     };
     const element = normalizeElement(elementPayload, stores.slides.theme) as PPTTableElement;
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, { index, select });
   });
   register('tables.update', (payload: {
     elementId: string;
@@ -3612,10 +3542,7 @@ export function createAgenticApi(options: {
       select,
       ...chart
     } = payload;
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, slideId, stores.slides.slideIndex);
     const data = chart.data ? normalizeChartData(chart.data) : normalizeChartData({
       labels: ['A', 'B'],
       legends: ['Series 1'],
@@ -3637,13 +3564,7 @@ export function createAgenticApi(options: {
       lineColor: chart.lineColor ?? '#e8ecf4',
       type: 'chart'
     }, stores.slides.theme) as PPTChartElement;
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, { index, select });
   });
   register('charts.update', (payload: {
     elementId: string;
@@ -4301,18 +4222,9 @@ export function createAgenticApi(options: {
     slideId?: string;
   }) => clonePlain(audioElement(payload.elementId, payload.slideId).element));
   register('audio.create', (payload: FikaCreateAudioInput) => {
-    const {
-      slide,
-      index: slideIndex
-    } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
+    const { slide } = ensureSlide(stores.slides.slides, payload.slideId, stores.slides.slideIndex);
     const element = normalizeAudioElement(payload, stores.slides.theme.themeColors[0] || '#4472c4');
-    const elements = slide.elements.slice();
-    elements.splice(insertIndex(payload.index, elements.length), 0, element);
-    updateSlideAt(stores, slideIndex, {
-      elements
-    }, { clone: false });
-    if (payload.select !== false) stores.main.setActiveElementIdList([element.id]);
-    return clonePlain(element);
+    return insertElement(stores, slide, element, payload);
   });
   register('audio.update', (payload: {
     elementId: string;

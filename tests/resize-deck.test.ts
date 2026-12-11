@@ -7,6 +7,18 @@ const text = (id: string, left: number, top: number, width: number, height: numb
 const slide = (elements: PPTElement[]): Slide[] => [{ id: 's', elements }];
 
 describe('content-aware deck resizing', () => {
+  it('scales legacy inset objects on text and shape text without mutating the input', () => {
+    const box = text('t', 10, 20, 200, 50);
+    const raw = { ...box, inset: { top: 0, right: 1, bottom: 2, left: 3 } };
+    const shape = { ...box, type: 'shape', id: 'shape', text: {
+      align: 'top', content: box.content, defaultColor: box.defaultColor, defaultFontName: box.defaultFontName, inset: raw.inset,
+    } };
+    const source = slide([raw, shape] as unknown as PPTElement[]);
+    const [first, second] = scaleDeckSlides(source, 2)[0].elements;
+    expect(first).toMatchObject({ inset: [0, 2, 4, 6] });
+    expect(second).toMatchObject({ text: { inset: [0, 2, 4, 6] } });
+    expect(raw.inset).toEqual({ top: 0, right: 1, bottom: 2, left: 3 });
+  });
   it('uses one exact factor for a same-ratio canvas, including independent columns', () => {
     const original = slide([text('heading', 50, 30, 900, 50), text('left', 50, 130, 360, 60), text('right', 540, 130, 360, 110)]);
     const factor = 26 / 14;

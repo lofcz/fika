@@ -1,3 +1,4 @@
+import { normalizeSlideElement, normalizeSlideUpdate, normalizeSlides } from '@/utils/slideModel'
 import { drainCommitQueue } from '@/utils/commitQueue'
 import { liveEditorIds } from '@/utils/prosemirror/caret'
 import { clonePlain } from '@/utils/clonePlain'
@@ -27,6 +28,12 @@ export type AddSlideOptions = {
   index?: number
   select?: boolean
   keepSectionTag?: boolean
+}
+
+interface AddElementOptions {
+  slideId?: string
+  index?: number
+  animations?: PPTAnimation[]
 }
 
 export function buildDefaultTemplates(): SlideTemplate[] {
@@ -112,7 +119,7 @@ export interface SlidesActions {
   reorderSlides: (oldIndex: number, newIndex: number) => void
   updateSlideIndex: (index: number) => void
   setDefaultTurningMode: (mode: TurningMode) => void
-  addElement: (element: PPTElement | PPTElement[]) => void
+  addElement: (element: PPTElement | PPTElement[], options?: AddElementOptions) => PPTElement[]
   deleteElement: (elementId: string | string[]) => void
   updateElement: (data: UpdateElementData) => void
   updateSlideElementGeometry: (slideId: string, patches: ReadonlyMap<string, { width?: number; height?: number }>) => void
@@ -306,20 +313,7 @@ export const useSlidesStore = create<SlidesStore>()(
     },
 
     setSlides(slides, themeProps, options) {
-      const prevIndex = get().slideIndex
-      const shouldClone = options?.clone !== false
-      set((state) => {
-        state.slides = shouldClone ? clonePlain(slides) : slides
-        state.slideIndex = slides.length === 0 ? 0 : Math.min(prevIndex, slides.length - 1)
-        if (themeProps) {
-          state.theme = { ...state.theme, ...(shouldClone ? clonePlain(themeProps) : themeProps) }
-        }
-      })
-      if (!slides.every(slide => !!slide.sourcePackageId)) markSourcePackageDirty()
-      const deckFonts = collectSlidesFonts(slides)
-      const themeFont = themeProps?.fontName ?? get().theme.fontName
-      if (themeFont) deckFonts.push(themeFont)
-      loadGoogleFonts(deckFonts)
+      get().applyDocument({ slides, theme: themeProps }, options)
     },
 
     applyDocument(document, options) {
@@ -331,7 +325,8 @@ export const useSlidesStore = create<SlidesStore>()(
       }
       const prevIndex = get().slideIndex
       const shouldClone = options?.clone !== false
-      const nextSlides = shouldClone ? clonePlain(document.slides) : document.slides
+      const slides = shouldClone ? clonePlain(document.slides) : document.slides
+      const nextSlides = normalizeSlides(slides)
       const nextIndex = document.slideIndex !== undefined
         ? (nextSlides.length === 0 ? 0 : Math.max(0, Math.min(Math.trunc(document.slideIndex), nextSlides.length - 1)))
         : (nextSlides.length === 0 ? 0 : Math.min(prevIndex, nextSlides.length - 1))
@@ -379,10 +374,12 @@ export const useSlidesStore = create<SlidesStore>()(
     },
 
     replaceSlide(slide, slideId) {
+      const current = get()
+      const index = slideId ? current.slides.findIndex(item => item.id === slideId) : current.slideIndex
+      if (!current.slides[index]) return
+      const replacement = normalizeSlideUpdate(current.slides, current.slides[index], clonePlain(slide))
       set((state) => {
-        const slideIndex = slideId ? state.slides.findIndex(item => item.id === slideId) : state.slideIndex
-        if (slideIndex < 0) return
-        state.slides[slideIndex] = clonePlain(slide)
+        state.slides[index] = replacement
       })
       markSourcePackageDirty()
     },
@@ -394,18 +391,15 @@ export const useSlidesStore = create<SlidesStore>()(
     },
 
     addSlide(slide, options) {
-      const incoming = Array.isArray(slide) ? slide : [slide]
-      if (!incoming.length) return
-      const defaultTurningMode = get().defaultTurningMode
-      if (!options?.keepSectionTag) {
-        for (const item of incoming) {
-          if (item.sectionTag) delete item.sectionTag
-        }
-      }
-      for (const item of incoming) {
-        if (!item.turningMode) item.turningMode = defaultTurningMode
-      }
+      const source = Array.isArray(slide) ? slide : [slide]
+      if (!source.length) return
       const current = get()
+      const incoming = normalizeSlides(source, current.slides).map(item => {
+        if (item.turningMode && (!item.sectionTag || options?.keepSectionTag)) return item
+        const next = { ...item, turningMode: item.turningMode || current.defaultTurningMode }
+        if (!options?.keepSectionTag) delete next.sectionTag
+        return next
+      })
       const addIndex = Math.max(0, Math.min(options?.index ?? current.slideIndex + 1, current.slides.length))
       const slides = insertSlidesPreservingIdentity(current.slides, addIndex, incoming)
       const slideIndex = options?.select === false && current.slides.length > 0
@@ -444,27 +438,28 @@ export const useSlidesStore = create<SlidesStore>()(
     },
 
     updateSlide(props, slideId) {
-      set((state) => {
-        const slideIndex = slideId ? state.slides.findIndex(item => item.id === slideId) : state.slideIndex
-        if (slideIndex < 0) return
-        const old = state.slides[slideIndex]
-        const next = { ...old, ...props, ...(props.elements ? { elements: reconcileFrameTransforms(old.elements, props.elements) } : {}) }
-        // A skeleton is a promise of content: any patch that brings elements
-        // (or explicitly falsifies the flag) fulfils it.
-        if (props.skeleton === false || (props.elements && props.skeleton === undefined)) {
-          delete next.skeleton
-          if (props.aiRequestId === undefined) delete next.aiRequestId
-        }
-        // Retinting default inks is for a background swapped under existing
-        // text; a patch that brings its own elements is an authored slide
-        // whose colours already agree with its background.
-        state.slides[slideIndex] = props.background && !props.elements
-          ? applySlideBackgroundWithContrast(next, {
-            backgroundColor: state.theme.backgroundColor,
-            fontColor: state.theme.fontColor,
-          })
-          : next
-      })
+      const current = get()
+      const index = slideId ? current.slides.findIndex(item => item.id === slideId) : current.slideIndex
+      const old = current.slides[index]
+      if (!old) return
+      let next = { ...old, ...props }
+      if (props.elements) {
+        next = normalizeSlideUpdate(current.slides, old, next)
+        next.elements = reconcileFrameTransforms(old.elements, next.elements)
+      }
+      // A patch that supplies content fulfils the skeleton.
+      if (props.skeleton === false || (props.elements && props.skeleton === undefined)) {
+        delete next.skeleton
+        if (props.aiRequestId === undefined) delete next.aiRequestId
+      }
+      // Only a background change under existing text needs a contrast adjustment.
+      if (props.background && !props.elements) {
+        next = applySlideBackgroundWithContrast(next, {
+          backgroundColor: current.theme.backgroundColor,
+          fontColor: current.theme.fontColor,
+        })
+      }
+      set((state) => { state.slides[index] = next })
       markSourcePackageDirty()
     },
 
@@ -532,13 +527,27 @@ export const useSlidesStore = create<SlidesStore>()(
       })
     },
 
-    addElement(element) {
+    addElement(element, options) {
+      const current = get()
+      const index = options?.slideId ? current.slides.findIndex(item => item.id === options.slideId) : current.slideIndex
+      const slide = current.slides[index]
+      const elements = Array.isArray(element) ? element : [element]
+      if (!slide || !elements.length) return []
+
+      // Reserve existing ids before splicing, including when inserting at the
+      // front. Return the new objects in request order even if frames reorder.
+      const [inserted] = normalizeSlides([{ id: slide.id, elements, animations: options?.animations }], current.slides)
+      const next = slide.elements.slice()
+      next.splice(options?.index ?? next.length, 0, ...inserted.elements)
       set((state) => {
-        const elements = Array.isArray(element) ? element : [element]
-        const currentSlideEls = state.slides[state.slideIndex].elements
-        state.slides[state.slideIndex].elements = [...currentSlideEls, ...elements]
+        const target = state.slides[index]
+        target.elements = reconcileFrameTransforms(slide.elements, next)
+        if (inserted.animations?.length) target.animations = [...(slide.animations ?? []), ...inserted.animations]
+        delete target.skeleton
+        delete target.aiRequestId
       })
       markSourcePackageDirty()
+      return inserted.elements
     },
 
     deleteElement(elementId) {
@@ -568,7 +577,7 @@ export const useSlidesStore = create<SlidesStore>()(
         const nextSlide = state.slides[nextIndex]
         if (!nextSlide) return
         nextSlide.elements = reconcileFrameTransforms(nextSlide.elements, nextSlide.elements.map(el => (
-          elIdList.includes(el.id) ? { ...el, ...props } as PPTElement : el
+          elIdList.includes(el.id) ? normalizeSlideElement({ ...el, ...props } as PPTElement) : el
         )))
       })
       markSourcePackageDirty()

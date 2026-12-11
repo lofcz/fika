@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
 import { bindStyles } from '@/utils/cssm'
 import styles from './TextPlaceholder.module.scss'
 const cx = bindStyles(styles)
@@ -26,7 +27,7 @@ const TextPlaceholder = memo((vrProps: ITextPlaceholderProps) => {
     fontSize,
     align = 'center',
     vAlign = 'middle',
-    inset = [10, 10, 10, 10],
+    inset = DEFAULT_TEXT_INSET,
     preview = false,
     hidden = false,
     onActivate: onActivateProp

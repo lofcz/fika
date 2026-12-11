@@ -1,3 +1,4 @@
+import { bundleEntry } from './lib/bundle-ts-entry.mjs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -87,8 +88,12 @@ assert(normalizeImportApplyOptions().mode === undefined, 'missing options stay e
   assert(importHook.includes('resetEditorSelection'), 'file import clears selection before swapping slides')
   assert(importHook.includes('drainCommitQueue()'), 'file import drains the live editor instead of clearing editing beside it')
   assert(importHook.includes('updateSelectedSlidesIndex([])'), 'file import drops multi-selected thumbnail indexes')
-  const addSlides = readFileSync(join(root, 'src/hooks/useAddSlidesOrElements.ts'), 'utf8')
-  assert(addSlides.includes('clonePlain(slides)'), 'append remaps ids on a clone, not the parsed slides')
+  const { copySlides } = await bundleEntry(root, 'src/utils/copySlides.ts', 'copySlides.mjs')
+  const parsed = [{ id: 'original', elements: [{ id: 'box', type: 'text', inset: [1, 2, 3, 4] }] }]
+  const { slides: [copy] } = copySlides(parsed)
+  copy.elements[0].inset[0] = 9
+  assert(copy.id !== parsed[0].id && copy.elements[0].id !== parsed[0].elements[0].id, 'append allocates fresh ids')
+  assert(parsed[0].elements[0].inset[0] === 1, 'appended content is independent of the parsed slide')
   const slideHandler = readFileSync(join(root, 'src/hooks/useSlideHandler.ts'), 'utf8')
   assert(slideHandler.includes('addSlidesFromData([slide])'), 'template insert goes through the same clone+remap path')
   assert(!slideHandler.includes('element.id = elIdMap'), 'template insert does not mutate the layout slide in place')

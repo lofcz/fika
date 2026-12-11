@@ -1,9 +1,11 @@
-import type { Slide, TextInset } from '@/types/slides'
+import type { PPTElement, TextInset } from '@/types/slides'
 
-export const DEFAULT_TEXT_INSET: readonly [number, number, number, number] = [10, 10, 10, 10]
+export const DEFAULT_TEXT_INSET: Readonly<TextInset> = [10, 10, 10, 10]
 
 export type TextInsetInput =
-  | readonly [number, number, number, number]
+  | readonly [number]
+  | readonly [number, number]
+  | Readonly<TextInset>
   | { top?: number; right?: number; bottom?: number; left?: number }
   | number
   | null
@@ -17,8 +19,8 @@ export type TextInsetInput =
  */
 export function normalizeTextInset(
   inset: unknown,
-  fallback: readonly [number, number, number, number] = DEFAULT_TEXT_INSET,
-): [number, number, number, number] {
+  fallback: Readonly<TextInset> = DEFAULT_TEXT_INSET,
+): TextInset {
   const fTop = Number.isFinite(fallback[0]) ? Math.max(0, fallback[0]) : 10
   const fRight = Number.isFinite(fallback[1]) ? Math.max(0, fallback[1]) : 10
   const fBottom = Number.isFinite(fallback[2]) ? Math.max(0, fallback[2]) : 10
@@ -59,48 +61,22 @@ export function normalizeTextInset(
   return [fTop, fRight, fBottom, fLeft]
 }
 
-/** The stored form: four finite numbers, `[top, right, bottom, left]`. */
-function isStoredTextInset(inset: unknown): inset is TextInset {
-  return Array.isArray(inset) && inset.length === 4 && inset.every(v => typeof v === 'number' && Number.isFinite(v))
+/** Keep valid tuples by reference. Missing insets inherit the editor default. */
+export function normalizeTextBox<T extends { inset?: TextInset }>(text: T): T {
+  const { inset } = text
+  if (inset === undefined) return text
+  if (Array.isArray(inset) && inset.length === 4 &&
+      Number.isFinite(inset[0]) && Number.isFinite(inset[1]) &&
+      Number.isFinite(inset[2]) && Number.isFinite(inset[3])) return text
+  return { ...text, inset: normalizeTextInset(inset) }
 }
 
-/**
- * Text elements and shape text keep `inset` as `[top, right, bottom, left]`;
- * the editor reads it as an array. An element or patch that brings another
- * form (`{ top, left, … }`, a number, a short array) gets the tuple instead.
- * Returns `value` itself when it holds no inset or only stored ones.
- */
-export function withStoredTextInsets<T extends object>(value: T): T {
-  const record = value as { inset?: unknown; text?: unknown }
-  const fixInset = record.inset !== undefined && record.inset !== null && !isStoredTextInset(record.inset)
-  const text = record.text as { inset?: unknown } | null | undefined
-  const fixTextInset = !!text && typeof text === 'object' && text.inset !== undefined && text.inset !== null && !isStoredTextInset(text.inset)
-  if (!fixInset && !fixTextInset) return value
-  return {
-    ...value,
-    ...(fixInset ? { inset: normalizeTextInset(record.inset) } : {}),
-    ...(fixTextInset ? { text: { ...text, inset: normalizeTextInset(text!.inset) } } : {}),
-  }
-}
-
-/**
- * Decks saved while the agent API stored an inset as given (an object) crash
- * the text element on render. Loading rewrites those insets into the stored
- * tuple. Returns `slides` itself when every inset is already stored.
- */
-export function repairTextInsets(slides: Slide[]): Slide[] {
-  let changed = false
-  const repaired = slides.map((slide) => {
-    const elements = slide.elements || []
-    let slideChanged = false
-    const next = elements.map((element) => {
-      const fixed = withStoredTextInsets(element)
-      if (fixed !== element) slideChanged = true
-      return fixed
-    })
-    if (!slideChanged) return slide
-    changed = true
-    return { ...slide, elements: next }
-  })
-  return changed ? repaired : slides
+/** A live resize only measures text when the element's height follows it. */
+export function autoHeightInsetSum(element: PPTElement): number | null {
+  const box = element.type === 'text' && !element.fixedHeight && !element.vertical
+    ? element
+    : element.type === 'shape' && element.text?.fixedHeight === false ? element.text : null
+  if (!box) return null
+  const inset = box.inset ?? DEFAULT_TEXT_INSET
+  return inset[0] + inset[2]
 }

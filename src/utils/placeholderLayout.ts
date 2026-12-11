@@ -1,9 +1,9 @@
+import { DEFAULT_TEXT_INSET } from './textInset';
 import type { PPTTextElement, Slide, TextAlignVertical, TextInset } from '@/types/slides';
 import { isListPlaceholderType, placeholderPromptSizeOf, placeholderTypedSizeOf } from '@/configs/textPresets';
 import { isEmptyRichText } from '@/utils/placeholderPaint';
 import { textElementLocksSize } from './textBoxLock';
 export { elementLocksTextBox, shapeTextLocksSize, textElementLocksSize } from './textBoxLock';
-const DEFAULT_INSET: TextInset = [10, 10, 10, 10];
 const DEFAULT_LINE_HEIGHT = 1.2;
 const DEFAULT_PLACEHOLDER_FONT_SIZE = 20;
 export interface PlaceholderBoxMetrics {
@@ -22,7 +22,7 @@ export interface PlaceholderBoxMetrics {
 export const computePlaceholderMinBoxHeight = (metrics: PlaceholderBoxMetrics = {}): number => {
   const fontSize = metrics.placeholderFontSize ?? DEFAULT_PLACEHOLDER_FONT_SIZE;
   const lineHeight = metrics.lineHeight ?? DEFAULT_LINE_HEIGHT;
-  const inset = metrics.inset ?? DEFAULT_INSET;
+  const inset = metrics.inset ?? DEFAULT_TEXT_INSET;
   const lines = Math.max(1, metrics.lines ?? 1);
   const paragraphSpace = metrics.paragraphSpace ?? 0;
   const linePx = fontSize * lineHeight;

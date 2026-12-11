@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
 import { bindStyles } from '@/utils/cssm'
 import styles from './index.module.scss'
 const cx = bindStyles(styles)
@@ -135,7 +136,7 @@ const ShapeElement = memo((props: IShapeElementProps) => {
     if (hasMath) void ensureMathliveReady().catch(() => {});
   }, [hasMath]);
   const staticContent = (!mountEditor && text.content) ? serializeRichTextHtml(painted.html, mathVersion) : '';
-  const inset = text.inset || [10, 10, 10, 10];
+  const inset = text.inset ?? DEFAULT_TEXT_INSET;
   const lockedText = shapeTextLocksSize(text);
   const textFitHostRef = useRef<HTMLDivElement | null>(null);
   const textHostRef = useAutoShapeTextHeight(!lockedText, elementInfo.id, inset, textFitHostRef);

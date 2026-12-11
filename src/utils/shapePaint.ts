@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from './textInset'
 import type { PPTShapeElement } from '@/types/slides'
 import { resolveShapePaintPath } from '@/utils/elementOutline'
 
@@ -47,7 +48,7 @@ export const shapePaintHtml = (
   if (!text?.body) {
     return `<div data-fika-shape-paint="svg" style="width:${element.width}px;height:${element.height}px;position:relative;opacity:${element.opacity ?? 1}">${svg}</div>`
   }
-  const inset = text.inset || [10, 10, 10, 10]
+  const inset = text.inset ?? DEFAULT_TEXT_INSET
   const justify = text.align === 'top' ? 'flex-start' : text.align === 'bottom' ? 'flex-end' : 'center'
   // Same variables the editor's fit host sets (calc() font sizes re-wrap).
   const fitVars = (text.fitScale ?? 1) < 1

@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset'
 import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react'
 import type { PPTShapeElement, PPTTextElement, TextInset } from '@/types/slides'
 import { authoredTextFitSize, elementLocksTextBox } from '@/utils/placeholderLayout'
@@ -59,7 +60,6 @@ function fontsLoadedForBlocks(blocks: TextFitBlock[], defaultFamily: string): bo
   return true
 }
 
-const DEFAULT_INSET: TextInset = [10, 10, 10, 10]
 const DEFAULT_LINE_HEIGHT = 1.5
 const DEFAULT_PARAGRAPH_SPACE = 5
 
@@ -82,8 +82,8 @@ const fitFontNameOf = (el: FitSource, themeFontName?: string) => (
 const fitWordSpaceOf = (el: FitSource) => (
   (el.type === 'shape' ? el.text?.wordSpace : el.wordSpace) || 0
 )
-const fitInsetOf = (el: FitSource): TextInset => (
-  (el.type === 'shape' ? el.text?.inset : el.inset) || DEFAULT_INSET
+const fitInsetOf = (el: FitSource): Readonly<TextInset> => (
+  (el.type === 'shape' ? el.text?.inset : el.inset) ?? DEFAULT_TEXT_INSET
 )
 const fitAuthoredSizeOf = (el: FitSource) => (
   el.type === 'text' ? authoredTextFitSize(el) : 16

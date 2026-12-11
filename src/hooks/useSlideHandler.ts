@@ -1,7 +1,7 @@
 import { useMainStore, useSlidesStore, selectCurrentSlide } from '@/store'
 import type { Slide } from '@/types/slides'
 import { clonePlain } from '@/utils/clonePlain'
-import { instantiateTemplateSlides } from '@/utils/instantiateTemplateSlides'
+import { copySlides } from '@/utils/copySlides'
 import { copyText, readClipboard } from '@/utils/clipboard'
 import { encrypt } from '@/utils/crypto'
 import { KEYS } from '@/configs/hotkey'
@@ -111,7 +111,7 @@ export default () => {
 
   const createSlideByTemplate = (slide: Slide) => {
     useMainStore.getState().setActiveElementIdList([])
-    useSlidesStore.getState().addSlide(instantiateTemplateSlides([slide]))
+    useSlidesStore.getState().addSlide(copySlides([slide]).slides)
     addHistorySnapshot()
   }
 

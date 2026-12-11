@@ -7,7 +7,8 @@ import { useRef, useCallback } from 'react'
 import { useMainStore, useSlidesStore, useKeyboardStore, syncPointerModifiers, selectCurrentSlide } from '@/store'
 import type { PPTElement } from '@/types/slides'
 import type { AlignmentLineProps } from '@/types/edit'
-import { createElementIdMap, getElementRange, getRectRotatedRange } from '@/utils/element'
+import { copyElements } from '@/utils/copySlides'
+import { getElementRange, getRectRotatedRange } from '@/utils/element'
 import { clonePlain } from '@/utils/clonePlain'
 import { bindDocumentDrag, rafCoalesce } from '@/utils/gestureBind'
 import { clearLiveElementOffset, readLiveMultiOrigin, setLiveElementOffset, settleLiveElementOffset } from '@/utils/liveElementOffset'
@@ -142,19 +143,13 @@ export default (
     }
 
     const commitCopiedElements = (dx: number, dy: number) => {
-      const sourceElements = clonePlain(dragSingleElement ? [element] : originActiveElementList)
-      const { groupIdMap, elIdMap } = createElementIdMap(sourceElements)
-      const duplicatedElements = sourceElements.map(item => {
-        item.id = elIdMap[item.id]
-        if (item.parentFrameId) item.parentFrameId = elIdMap[item.parentFrameId]
-        if (isActiveGroupElement && item.groupId) delete item.groupId
-        else if (item.groupId) item.groupId = groupIdMap[item.groupId]
-        item.left += dx
-        item.top += dy
-        return item
-      })
+      const source = dragSingleElement ? [element] : originActiveElementList
+      const { elements: duplicatedElements, elementIdMap } = copyElements(source, [], { offset: { left: dx, top: dy } })
+      if (isActiveGroupElement) {
+        for (const item of duplicatedElements) delete item.groupId
+      }
       const next = [...elementListRef.current, ...duplicatedElements]
-      const duplicatedHandleElementId = elIdMap[element.id]
+      const duplicatedHandleElementId = elementIdMap[element.id]
       const mainStore = useMainStore.getState()
       mainStore.setActiveElementIdList(duplicatedElements.map(item => item.id))
       mainStore.setHandleElementId(duplicatedHandleElementId)

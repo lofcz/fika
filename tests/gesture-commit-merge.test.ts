@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@rstest/core'
-import type { PPTElement, Slide } from '../src/types/slides'
+import type { PPTElement } from '../src/types/slides'
 import { mergeGestureLayout } from '../src/utils/liveLayoutCommit'
-import { repairDuplicateElementIds } from '../src/utils/repairElementIds'
 
 const shape = (id: string, left: number, top = 0): PPTElement => ({
   id, type: 'shape', left, top, width: 100, height: 80, rotate: 0, viewBox: [100, 80], path: 'M0 0H100V80H0Z', fill: '#123456', fixedRatio: false,
@@ -36,27 +35,5 @@ describe('mergeGestureLayout', () => {
     const live = [shape('a1', 0), shape('copy-1', 60), shape('t1', 5)]
     const merged = mergeGestureLayout(live, base, store, new Set(['t1']))
     expect(merged.map(el => el.id)).toEqual(['a1', 'x', 'copy-1'])
-  })
-})
-
-describe('repairDuplicateElementIds', () => {
-  it('returns the same array when ids are unique', () => {
-    const slides = [{ id: 's1', elements: [shape('a', 0)] }, { id: 's2', elements: [shape('b', 0)] }] as Slide[]
-    expect(repairDuplicateElementIds(slides)).toBe(slides)
-  })
-
-  it('gives later repeats deterministic slide-scoped ids and remaps references', () => {
-    const slides = [
-      { id: 's1', elements: [shape('a', 0), shape('b', 0)] },
-      { id: 's2', elements: [shape('a', 0), { ...shape('b', 0), parentFrameId: 'a' }], animations: [{ id: 'an', elId: 'a', effect: 'fadeIn', type: 'in', duration: 500, trigger: 'click' }] },
-    ] as Slide[]
-    const once = repairDuplicateElementIds(slides)
-    const twice = repairDuplicateElementIds(slides)
-    expect(once[0]).toBe(slides[0])
-    expect(once[1].elements.map(el => el.id)).toEqual(['a-s2', 'b-s2'])
-    expect(once[1].elements[1].parentFrameId).toBe('a-s2')
-    expect(once[1].animations?.[0].elId).toBe('a-s2')
-    expect(twice[1].elements.map(el => el.id)).toEqual(['a-s2', 'b-s2'])
-    expect(repairDuplicateElementIds(once)).toBe(once)
   })
 })

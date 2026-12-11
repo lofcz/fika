@@ -1,13 +1,12 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset'
 import type { PPTElement, PPTShapeElement, PPTTextElement, ShapeText, TextAlignVertical, TextInset } from '@/types/slides'
 import { placeholderFixedRestoreHeight, resolveTextBoxLayout, shapeTextLocksSize } from '@/utils/placeholderLayout'
-
-export const DEFAULT_TEXT_INSET: TextInset = [10, 10, 10, 10]
 
 export type TextBoxStyle = {
   fill: string
   lineHeight: number
   paragraphSpace: number
-  inset: TextInset
+  inset: Readonly<TextInset>
   fixedHeight: boolean
   vAlign: TextAlignVertical
 }
@@ -36,7 +35,7 @@ export function readTextBoxStyle(el: PPTElement | null): TextBoxStyle | null {
       fill: el.fill || '',
       lineHeight: el.lineHeight || 1.5,
       paragraphSpace: el.paragraphSpace === undefined ? 5 : el.paragraphSpace,
-      inset: el.inset || DEFAULT_TEXT_INSET,
+      inset: el.inset ?? DEFAULT_TEXT_INSET,
       fixedHeight: !!el.fixedHeight,
       vAlign: resolveTextBoxLayout(el).vAlign,
     }
@@ -46,7 +45,7 @@ export function readTextBoxStyle(el: PPTElement | null): TextBoxStyle | null {
       fill: el.fill || '',
       lineHeight: el.text?.lineHeight || 1.5,
       paragraphSpace: el.text?.paragraphSpace === undefined ? 5 : el.text.paragraphSpace,
-      inset: el.text?.inset || DEFAULT_TEXT_INSET,
+      inset: el.text?.inset ?? DEFAULT_TEXT_INSET,
       fixedHeight: isShapeTextFixedHeight(el.text),
       vAlign: (el.text?.align || 'middle') as TextAlignVertical,
     }

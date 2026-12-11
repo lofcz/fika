@@ -6,7 +6,7 @@ import type { TextInset } from '@/types/slides'
 import NumberInput from '@/components/NumberInput'
 
 export type IBoxInsetControlProps = {
-  value: TextInset
+  value: Readonly<TextInset>
   min?: number
   max?: number
   topTitle?: string

@@ -8,7 +8,7 @@ import type { Broken2LineDirection, LinePoint, LineStyleType, ChartType, Note, N
 import type { FikaAudioElementPatch, FikaCommandIssue, FikaCommandType, FikaCreateAudioInput, FikaElementTransformPatch, FikaLatexElementInput, FikaMediaAsset, FikaMediaAssetInput, FikaMediaAssetKind, FikaNoteInput, FikaNotePatch, FikaNoteReplyInput, FikaTableElementPatch } from './types';
 import { assertColorFields, assertElementCreateInput, assertElementDimensions, assertElementType, assertId, assertIdList, assertInsertIndex, assertOptionalId, assertPositiveNumber, assertString } from './validators';
 import { DEFAULT_THEME_COLORS } from '@/configs/theme';
-import { withStoredTextInsets } from '@/utils/textInset';
+import { normalizeSlideElement } from '@/utils/slideModel';
 import { DEFAULT_TABLE_CELL_MIN_HEIGHT, DEFAULT_TABLE_CELL_WIDTH, DEFAULT_TABLE_COL_COUNT, DEFAULT_TABLE_OUTLINE, DEFAULT_TABLE_ROW_COUNT, DEFAULT_TABLE_THEME } from '@/configs/table';
 const CANONICAL_COMMAND_TYPE_RE = /^[a-z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 const DEFAULT_CHART_THEME_COLORS = [...DEFAULT_THEME_COLORS];
@@ -127,28 +127,6 @@ export function isCanonicalCommandType(type: string): type is FikaCommandType {
   return CANONICAL_COMMAND_TYPE_RE.test(type);
 }
 export type IdMap = Record<string, string>;
-export interface ElementCloneOptions {
-  animationIdMap?: IdMap;
-  elementIdMap?: IdMap;
-  groupIdMap?: IdMap;
-  offset?: number | {
-    left?: number;
-    top?: number;
-  };
-  preserveExternalSlideLinks?: boolean;
-  slideIdMap?: IdMap;
-}
-export interface ClonedElements {
-  elements: PPTElement[];
-  animations: PPTAnimation[];
-  elementIdMap: IdMap;
-  groupIdMap: IdMap;
-  animationIdMap: IdMap;
-}
-export interface ClonedSlides extends ClonedElements {
-  slides: Slide[];
-  slideIdMap: IdMap;
-}
 export function toIdList(id: string | string[]): string[] {
   return assertIdList(id);
 }
@@ -216,40 +194,6 @@ export function ensureElementOnSlide(slide: Slide, elementId: string): void {
     throw new Error(`Element not found on slide ${slide.id}: ${requiredElementId}`);
   }
 }
-export function createSlideIdMap(slides: Slide[]): IdMap {
-  return slides.reduce<IdMap>((map, slide) => {
-    map[slide.id] = createId('slide');
-    return map;
-  }, {});
-}
-export function createElementIdMap(elements: PPTElement[]): {
-  elementIdMap: IdMap;
-  groupIdMap: IdMap;
-} {
-  return elements.reduce<{
-    elementIdMap: IdMap;
-    groupIdMap: IdMap;
-  }>((maps, element) => {
-    maps.elementIdMap[element.id] = createId('el');
-    if (element.groupId && !maps.groupIdMap[element.groupId]) {
-      maps.groupIdMap[element.groupId] = createId('group');
-    }
-    return maps;
-  }, {
-    elementIdMap: {},
-    groupIdMap: {}
-  });
-}
-function cloneLink(link: PPTElementLink | undefined, slideIdMap: IdMap, preserveExternalSlideLinks: boolean): PPTElementLink | undefined {
-  if (!link) return undefined;
-  if (link.type !== 'slide') return clonePlain(link);
-  const target = slideIdMap[link.target];
-  if (target) return {
-    ...clonePlain(link),
-    target
-  };
-  return preserveExternalSlideLinks ? clonePlain(link) : undefined;
-}
 export function normalizeElementLink(link: PPTElementLink | undefined, slides: Slide[]): PPTElementLink | undefined {
   if (!link) return undefined;
   const target = assertString(link.target, 'link.target').trim();
@@ -309,155 +253,27 @@ export function remapElementSlideLinks(elements: PPTElement[], slideIdMap: Map<s
   }
   return remapped;
 }
-function offsetFor(options: ElementCloneOptions): {
-  left: number;
-  top: number;
-} {
-  if (typeof options.offset === 'number') return {
-    left: options.offset,
-    top: options.offset
-  };
-  return {
-    left: options.offset?.left ?? 0,
-    top: options.offset?.top ?? 0
-  };
-}
-export function cloneElementsWithRemappedIds(elements: PPTElement[], animations: PPTAnimation[] = [], options: ElementCloneOptions = {}): ClonedElements {
-  const baseMaps = createElementIdMap(elements);
-  const elementIdMap = {
-    ...baseMaps.elementIdMap,
-    ...options.elementIdMap
-  };
-  const groupIdMap = {
-    ...baseMaps.groupIdMap,
-    ...options.groupIdMap
-  };
-  const animationIdMap = {
-    ...(options.animationIdMap || {})
-  };
-  const slideIdMap = options.slideIdMap || {};
-  const preserveExternalSlideLinks = options.preserveExternalSlideLinks ?? true;
-  const offset = offsetFor(options);
-  const clonedElements = elements.map(source => {
-    const element = clonePlain(source);
-    element.id = elementIdMap[source.id] || createId('el');
-    element.left += offset.left;
-    element.top += offset.top;
-    if (element.groupId) element.groupId = groupIdMap[element.groupId] || createId('group');
-    const link = cloneLink(element.link, slideIdMap, preserveExternalSlideLinks);
-    if (link) element.link = link;else delete element.link;
-    return element;
-  });
-  const clonedAnimations = animations.flatMap(source => {
-    const elId = elementIdMap[source.elId];
-    if (!elId) return [];
-    const animation = clonePlain(source);
-    animation.id = animationIdMap[source.id] || createId('anim');
-    animation.elId = elId;
-    animationIdMap[source.id] = animation.id;
-    return [animation];
-  });
-  return {
-    elements: clonedElements,
-    animations: clonedAnimations,
-    elementIdMap,
-    groupIdMap,
-    animationIdMap
-  };
-}
-export function cloneSlidesWithRemappedIds(slides: Slide[], options: {
-  preserveExternalSlideLinks?: boolean;
-  slideIdMap?: IdMap;
-} = {}): ClonedSlides {
-  const slideIdMap = {
-    ...createSlideIdMap(slides),
-    ...options.slideIdMap
-  };
-  const elementIdMap: IdMap = {};
-  const groupIdMap: IdMap = {};
-  const animationIdMap: IdMap = {};
-  const clonedSlides = slides.map(source => {
-    const cloned = clonePlain(source);
-    const clonedElements = cloneElementsWithRemappedIds(cloned.elements, cloned.animations || [], {
-      animationIdMap,
-      elementIdMap,
-      groupIdMap,
-      preserveExternalSlideLinks: options.preserveExternalSlideLinks ?? false,
-      slideIdMap
-    });
-    Object.assign(elementIdMap, clonedElements.elementIdMap);
-    Object.assign(groupIdMap, clonedElements.groupIdMap);
-    Object.assign(animationIdMap, clonedElements.animationIdMap);
-    const notes = cloned.notes?.map(note => {
-      const nextNote = {
-        ...clonePlain(note),
-        id: createId('note')
-      };
-      if (nextNote.elId) {
-        if (clonedElements.elementIdMap[nextNote.elId]) nextNote.elId = clonedElements.elementIdMap[nextNote.elId];else delete nextNote.elId;
-      }
-      if (nextNote.replies) {
-        nextNote.replies = nextNote.replies.map(reply => ({
-          ...clonePlain(reply),
-          id: createId('reply')
-        }));
-      }
-      return nextNote;
-    });
-    return normalizeSlide({
-      ...cloned,
-      id: slideIdMap[source.id],
-      elements: clonedElements.elements,
-      animations: clonedElements.animations,
-      ...(notes ? {
-        notes
-      } : {})
-    });
-  });
-  return {
-    slides: clonedSlides,
-    slideIdMap,
-    elementIdMap,
-    groupIdMap,
-    animationIdMap,
-    elements: clonedSlides.flatMap(slide => slide.elements),
-    animations: clonedSlides.flatMap(slide => slide.animations || [])
-  };
-}
-export function normalizeSlide(slide: Partial<Slide> = {}, options?: { cloneElements?: boolean }): Slide {
+/** Elements have already been parsed and detached from the command payload. */
+export function normalizeSlide(slide: Partial<Slide>, elements: PPTElement[]): Slide {
   if (slide.id !== undefined) assertId(slide.id, 'slide.id');
   assertColorFields(slide, 'slide');
-  const elements = slide.elements || [];
   return {
     id: slide.id || createId('slide'),
-    elements: options?.cloneElements === false ? elements : clonePlain(elements),
-    ...(slide.notes ? {
-      notes: clonePlain(slide.notes)
-    } : {}),
-    ...(slide.remark !== undefined ? {
-      remark: slide.remark
-    } : {}),
-    ...(slide.background ? {
-      background: clonePlain(slide.background)
-    } : {}),
-    ...(slide.animations ? {
-      animations: clonePlain(slide.animations)
-    } : {}),
-    ...(slide.turningMode ? {
-      turningMode: slide.turningMode
-    } : {}),
-    ...(slide.sectionTag ? {
-      sectionTag: clonePlain(slide.sectionTag)
-    } : {}),
-    ...(slide.type ? {
-      type: slide.type
-    } : {}),
-    ...(slide.skeleton ? {
-      skeleton: true
-    } : {}),
-    ...(slide.aiRequestId ? {
-      aiRequestId: slide.aiRequestId
-    } : {})
+    elements,
+    ...(slide.notes && { notes: clonePlain(slide.notes) }),
+    ...(slide.remark !== undefined && { remark: slide.remark }),
+    ...(slide.background && { background: clonePlain(slide.background) }),
+    ...(slide.animations && { animations: clonePlain(slide.animations) }),
+    ...(slide.turningMode && { turningMode: slide.turningMode }),
+    ...(slide.sectionTag && { sectionTag: clonePlain(slide.sectionTag) }),
+    ...(slide.type && { type: slide.type }),
+    ...(slide.skeleton && { skeleton: true }),
+    ...(slide.aiRequestId && { aiRequestId: slide.aiRequestId }),
+    ...(Array.isArray(slide.guides) && { guides: clonePlain(slide.guides) }),
+    ...(Array.isArray(slide.workspaceLabels) && { workspaceLabels: clonePlain(slide.workspaceLabels) }),
+    ...(slide.canvasPosition && { canvasPosition: clonePlain(slide.canvasPosition) }),
+    ...(typeof slide.canvasName === 'string' && { canvasName: slide.canvasName }),
+    ...(typeof slide.sourcePackageId === 'string' && { sourcePackageId: slide.sourcePackageId }),
   };
 }
 function normalizeChartElement(element: Partial<PPTChartElement> & {
@@ -557,13 +373,13 @@ export function normalizeElement(element: Partial<PPTElement> & {
     height: sizedElement.height ?? 100,
     rotate: sizedElement.rotate ?? 0
   };
-  const normalized = withStoredTextInsets(clonePlain({
+  const normalized = clonePlain({
     ...base,
     ...elementWithDefaults,
     id: element.id || base.id
-  } as PPTElement));
+  } as PPTElement);
   assertElementCreateInput(normalized);
-  return normalized;
+  return normalizeSlideElement(normalized);
 }
 export function flattenElementTransform<T extends object>(input: T & {
   transform?: FikaElementTransformPatch;
@@ -1040,6 +856,7 @@ export function normalizeTableElement(element: Partial<PPTTableElement> = {}, th
     color: theme?.fontColor ?? '#333'
   };
   const normalized = clonePlain({
+    ...element,
     id: element.id || createId('el'),
     type: 'table',
     left: element.left ?? 0,
@@ -1047,13 +864,6 @@ export function normalizeTableElement(element: Partial<PPTTableElement> = {}, th
     width,
     height: element.height ?? rowCount * cellMinHeight,
     rotate: element.rotate ?? 0,
-    lock: element.lock,
-    parentFrameId: element.parentFrameId,
-    effects: element.effects,
-    source: element.source,
-    groupId: element.groupId,
-    name: element.name,
-    link: element.link ? clonePlain(element.link) : undefined,
     outline: {
       ...DEFAULT_TABLE_OUTLINE,
       ...(element.outline || {})

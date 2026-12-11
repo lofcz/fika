@@ -1,3 +1,4 @@
+import { normalizeSlides } from '@/utils/slideModel'
 import { collectSlidesFonts } from '@/utils/font'
 import { getFikaAssetBase, setFikaAssetBase } from '@/utils/assetBase'
 import type { FikaDocument } from './types'
@@ -49,7 +50,7 @@ function snapshot(document: FikaDocument): PresentationExportState {
   }
   return structuredClone({
     title: document.title,
-    slides: document.slides,
+    slides: normalizeSlides(document.slides),
     theme: { ...useSlidesStore.getInitialState().theme, ...document.theme },
     viewportSize,
     viewportRatio,

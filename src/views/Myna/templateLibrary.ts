@@ -1,4 +1,4 @@
-import { instantiateTemplateSlides } from '@/utils/instantiateTemplateSlides'
+import { copySlides } from '@/utils/copySlides'
 import type { Slide, SlideTheme } from '@/types/slides'
 import { resizeDeckSlides } from '@/utils/resizeDeck'
 import { persistableMediaSrc, getInternedBlob } from '@/utils/mediaIntern'
@@ -69,7 +69,7 @@ export async function portableTemplateSlides(slides: readonly Slide[]): Promise<
 
 /** Clone every identity and reference. Never re-use IDs from a stored design. */
 export function instantiateTemplate(template: PersonalTemplate, width: number, height: number): Slide[] {
-  const slides = instantiateTemplateSlides(template.slides, { preserveExternalSlideLinks: false })
+  const { slides } = copySlides(template.slides, { preserveExternalSlideLinks: false })
   for (const slide of slides) {
     delete slide.sourcePackageId
     delete slide.skeleton

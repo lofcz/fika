@@ -8,7 +8,8 @@ import { nativePointerEvent, type ReactPointerEvent } from '@/utils/canvasPointe
 import { openContextmenu } from '@/utils/openContextmenu';
 import { debounce } from '@/utils/debounce';
 import { useMainStore, useSlidesStore, selectCurrentSlide } from '@/store';
-import type { PPTTextElement, TextAlign, TextInset } from '@/types/slides';
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
+import type { PPTTextElement, TextAlign } from '@/types/slides';
 import type { ContextmenuItem } from '@/components/Contextmenu/types';
 import useElementShadow from '@/views/components/element/hooks/useElementShadow';
 import useTextFit from '@/views/components/element/hooks/useTextFit';
@@ -16,7 +17,7 @@ import { useOutlineRadiusCss } from '@/views/components/element/hooks/useElement
 import { useLiveTextPaint } from '@/views/components/element/hooks/useLiveTextPaint';
 import useHistorySnapshot from '@/hooks/useHistorySnapshot';
 import { resolveElementDefaultFontColor, resolvePlaceholderColor } from '@/utils/textContrast';
-import { computePlaceholderSlotHeight, resolveTextBoxLayout, textBoxAutoHeight, textBoxFlexColumn, textBoxJustify, textBoxLiveMode, textBoxPaintSize, type TextBoxLiveMode } from '@/utils/placeholderLayout';
+import { computePlaceholderSlotHeight, resolveTextBoxLayout, textBoxAutoHeight, textBoxFlexColumn, textBoxJustify, textBoxLiveMode, textBoxPaintSize, type TextBoxLayout, type TextBoxLiveMode } from '@/utils/placeholderLayout';
 import { measureAutoTextHeight } from '@/utils/liveElementSize';
 import { isPlaceholderPromptFontSize } from '@/configs/textPresets';
 import { isEmptyRichText, isListPlaceholder, placeholderBoxVars, placeholderPhase, placeholderSeed, repairFilledPlaceholderHtml } from '@/utils/placeholderPaint';
@@ -36,6 +37,14 @@ export type ITextElementProps = {
   className?: string;
   style?: CSSProperties;
 };
+// A slot floor can mask text shrinking below it. In that case measure
+// the editable text itself and let the layout rule apply the floor.
+function measuredAutoHeight(info: PPTTextElement, layout: TextBoxLayout, node: HTMLElement) {
+  const inset = info.inset ?? DEFAULT_TEXT_INSET;
+  const content = layout.slotFlooredAuto ? measureAutoTextHeight(info.id, inset[0] + inset[2]) : null;
+  return textBoxAutoHeight(info, layout, content ?? Math.ceil(node.offsetHeight));
+}
+
 const NO_IGNORE_KEYS = new Set<string>();
 const areTextElementPropsEqual = (prev: ITextElementProps, next: ITextElementProps) => (
   !!prev.isEditing === !!next.isEditing
@@ -84,7 +93,7 @@ const TextElement = memo((props: ITextElementProps) => {
   const liveContentRef = useRef<string | null>(null);
   const textFitHostRef = useRef<HTMLDivElement | null>(null);
   const { shadowStyle } = useElementShadow(elementInfo.shadow);
-  const inset: TextInset = elementInfo.inset || [10, 10, 10, 10];
+  const inset = elementInfo.inset ?? DEFAULT_TEXT_INSET;
   const { textFitPaintStyle, setLiveContent, resync: resyncTextFit } = useTextFit(elementInfo, liveContentRef, textFitHostRef);
   const outlineBorderRadius = useOutlineRadiusCss(elementInfo.outline, elementInfo.width, elementInfo.height);
   const [liveEmpty, setLiveEmpty] = useState(() => isEmptyRichText(elementInfo.content));
@@ -285,12 +294,7 @@ const TextElement = memo((props: ITextElementProps) => {
       applyAutoHeightChrome(info.id, info.height);
       return;
     }
-    const layout = textBoxLayoutRef.current;
-    const ins = info.inset || [10, 10, 10, 10];
-    const measured = layout.slotFlooredAuto
-      ? (measureAutoTextHeight(info.id, ins[0] + ins[2]) ?? Math.ceil(elementRef.current.offsetHeight))
-      : Math.ceil(elementRef.current.offsetHeight);
-    const next = textBoxAutoHeight(info, layout, measured);
+    const next = measuredAutoHeight(info, textBoxLayoutRef.current, elementRef.current);
     applyAutoHeightChrome(info.id, next ?? info.height);
     if (next == null) return;
     useSlidesStore.getState().updateElement({
@@ -334,7 +338,6 @@ const TextElement = memo((props: ITextElementProps) => {
       }
     }
   }, [isScaling, isHandleElement]);
-  const insetKey = inset.join(',');
   const didInsetMountRef = useRef(false);
   useEffect(() => {
     if (!didInsetMountRef.current) {
@@ -349,11 +352,7 @@ const TextElement = memo((props: ITextElementProps) => {
       const layout = textBoxLayoutRef.current;
       if (layout.fixedHeight) return;
       if (!info.vertical) {
-        const ins = info.inset || [10, 10, 10, 10];
-        const measured = layout.slotFlooredAuto
-          ? (measureAutoTextHeight(info.id, ins[0] + ins[2]) ?? Math.ceil(elementRef.current.offsetHeight))
-          : Math.ceil(elementRef.current.offsetHeight);
-        const next = textBoxAutoHeight(info, layout, measured);
+        const next = measuredAutoHeight(info, layout, elementRef.current);
         if (next != null) {
           applyAutoHeightChrome(info.id, next);
           useSlidesStore.getState().updateElement({
@@ -370,7 +369,7 @@ const TextElement = memo((props: ITextElementProps) => {
         });
       }
     });
-  }, [insetKey]);
+  }, [inset[0], inset[1], inset[2], inset[3]]);
   const updateTextElementHeight = useCallback((_entries: ResizeObserverEntry[], immediate = false) => {
     const layout = textBoxLayoutRef.current;
     if (layout.fixedHeight) return;
@@ -383,14 +382,7 @@ const TextElement = memo((props: ITextElementProps) => {
     const info = elementInfoRef.current;
     const scaling = main.isScaling;
     if (!info.vertical) {
-      const realHeight = Math.ceil(node.offsetHeight);
-      // Min-height-floored boxes clamp offsetHeight at the floor — measure
-      // the TEXT so shrinks below the floor still register.
-      const ins = info.inset || [10, 10, 10, 10];
-      const measured = layout.slotFlooredAuto
-        ? (measureAutoTextHeight(info.id, ins[0] + ins[2]) ?? realHeight)
-        : realHeight;
-      const next = textBoxAutoHeight(info, layout, measured);
+      const next = measuredAutoHeight(info, layout, node);
       if (next != null && Math.abs(info.height - next) >= 0.5) {
         applyAutoHeightChrome(info.id, next);
         if (!scaling) {

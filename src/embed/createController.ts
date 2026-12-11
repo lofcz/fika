@@ -1,3 +1,4 @@
+import { normalizeSlideUpdate } from '@/utils/slideModel'
 import { flushCommitQueue } from '@/utils/commitQueue'
 import { clonePlain } from '@/utils/clonePlain'
 import { setFikaDesignThemes } from '@/configs/designThemes'
@@ -84,9 +85,14 @@ export function createController(
       // Animation frames are paint-only. A host snapshot/reconnect must see
       // the complete target slide, never a prefix marked as finished.
       const target = revealing
-      if (target) doc.slides = doc.slides.map(slide => slide.id === target.slideId
-        ? { ...slide, ...target.patch, id: slide.id, skeleton: false }
-        : slide)
+      if (target) {
+        const index = doc.slides.findIndex(slide => slide.id === target.slideId)
+        if (index >= 0) {
+          const slide = doc.slides[index]
+          const final = { ...slide, ...clonePlain(target.patch), id: slide.id, skeleton: false }
+          doc.slides[index] = normalizeSlideUpdate(doc.slides, slide, final)
+        }
+      }
       return doc
     },
 
@@ -203,9 +209,10 @@ export function createController(
     revealSlide(slideId: string, patch: Partial<Slide>, options: FikaRevealOptions = {}) {
       if (destroyed) return Promise.resolve()
       const run = async () => {
-        revealing = { slideId, patch: clonePlain(patch) }
+        const target = clonePlain(patch)
+        revealing = { slideId, patch: target }
         try {
-          await revealSlide(slideId, patch, options, {
+          await revealSlide(slideId, target, options, {
             mute() {
               changeWatcher.mute()
             },

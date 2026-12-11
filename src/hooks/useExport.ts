@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
 import { richTableCellExportText, tableCellExportFill, tableCellExportText } from '@/utils/tableExport';
 import { speakerNotesToText } from '@/utils/speakerNotes';
 
@@ -972,7 +973,7 @@ export function createPresentationExporter(
    * `[top, right, bottom, left]` margin in points, guarding against
    * pptxgenjs-plus `marginToEmu` interpreting `0 < n < 1` as inches (1" = 72pt).
    */
-  const insetToPptxMargin = (inset: [number, number, number, number]): [number, number, number, number] => (
+  const insetToPptxMargin = (inset: readonly [number, number, number, number]): [number, number, number, number] => (
     inset.map(px => {
       const pt = px / ratioPx2Pt;
       if (!(pt > 0)) return 0;
@@ -1946,7 +1947,7 @@ export function createPresentationExporter(
             const bodyEl = slide.elements.find(el => el.type === 'text' && BODY_TEXT_TYPES.includes(el.textType || '')) as PPTTextElement | undefined;
             const registerPlaceholder = (el: PPTTextElement, name: 'title' | 'body', type: 'title' | 'body') => {
               phBindings.set(el.id, name);
-              const inset = el.inset || [10, 10, 10, 10];
+              const inset = el.inset ?? DEFAULT_TEXT_INSET;
               const boxHeight = isEmptyHTMLText(el.content) ? getPlaceholderBaselineHeight(el) : el.height;
               const fontSizePx = el.placeholderFontSize ?? (type === 'title' ? 28 : 20);
               masterObjects.push({
@@ -2067,7 +2068,7 @@ export function createPresentationExporter(
 
               if (isEmptyHTMLText(el.content) && (phName || el.placeholder)) continue;
 
-              const inset = el.inset || [10, 10, 10, 10];
+              const inset = el.inset ?? DEFAULT_TEXT_INSET;
               const baseFontSizePx = Math.max(el.placeholderFontSize ?? defaultFontSize, el.minFontSize ?? 0);
               const baseFontSizePt = baseFontSizePx / ratioPx2Pt;
               const minFontSizePt = el.minFontSize ? el.minFontSize / ratioPx2Pt : undefined;
@@ -2299,7 +2300,7 @@ export function createPresentationExporter(
                 pptxSlide.addShape('custGeom' as pptxgen.ShapeType, options);
               }
               if (el.text) {
-                const inset = el.text.inset || [10, 10, 10, 10];
+                const inset = el.text.inset ?? DEFAULT_TEXT_INSET;
                 const shapeBaseFontSizePx = Math.max(defaultFontSize, el.text.minFontSize ?? 0);
                 const shapeFontSizePt = shapeBaseFontSizePx / ratioPx2Pt;
                 const shapeMinFontSizePt = el.text.minFontSize ? el.text.minFontSize / ratioPx2Pt : undefined;

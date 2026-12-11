@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
 import { bindStyles } from '@/utils/cssm'
 import styles from './BaseShapeElement.module.scss'
 const cx = bindStyles(styles)
@@ -56,7 +57,7 @@ const BaseShapeElement = memo((props: IBaseShapeElementProps) => {
     if (hasMath) void ensureMathliveReady().catch(() => {});
   }, [hasMath]);
   const staticContent = serializeRichTextHtml(text.content, mathVersion);
-  const inset = text.inset || [10, 10, 10, 10];
+  const inset = text.inset ?? DEFAULT_TEXT_INSET;
   // Same shrink-to-fit as the editor: locked shape text scales through the
   // --text-fit-* variables the calc() font sizes consume. The DOM-capture
   // thumbnail renders THIS tree, so the fit must live here too.

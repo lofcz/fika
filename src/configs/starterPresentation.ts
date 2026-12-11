@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
 import { nanoid } from 'nanoid';
 import type { TranslationFunctions } from '@/i18n/i18n-types';
 import type { PPTTextElement, Slide, SlideTheme, TextAlign, TextInset } from '@/types/slides';
@@ -29,7 +30,6 @@ export interface StarterPresentationDocument {
   slides: Slide[];
   theme?: Partial<SlideTheme>;
 }
-const DEFAULT_PLACEHOLDER_INSET: TextInset = [10, 10, 10, 10];
 const DEFAULT_PLACEHOLDER_LINE_HEIGHT = 1.2;
 const textPlaceholder = (textType: 'title' | 'subtitle' | 'content' | 'item', placeholder: string, props: {
   left: number;
@@ -46,7 +46,7 @@ const textPlaceholder = (textType: 'title' | 'subtitle' | 'content' | 'item', pl
   fixedHeight?: boolean;
   vAlign?: PPTTextElement['vAlign'];
 }): PPTTextElement => {
-  const inset = DEFAULT_PLACEHOLDER_INSET;
+  const inset: TextInset = [...DEFAULT_TEXT_INSET];
   const lineHeight = DEFAULT_PLACEHOLDER_LINE_HEIGHT;
   const height = props.height ?? computePlaceholderSlotHeight({
     placeholderFontSize: props.fontSize,

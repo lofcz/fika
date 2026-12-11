@@ -1,7 +1,6 @@
 import tinycolor from 'tinycolor2';
-import { nanoid } from 'nanoid';
 import { TABLE_PAPER, TABLE_PAPER_STRIPE } from '@/configs/table';
-import type { LinePoint, PPTElement, PPTLineElement, Slide } from '@/types/slides';
+import type { LinePoint, PPTElement, PPTLineElement } from '@/types/slides';
 interface RotatedElementData {
   left: number;
   top: number;
@@ -20,9 +19,6 @@ interface AbsoluteLinePoints {
   broken2?: Point;
   curve?: Point;
   cubic?: [Point, Point];
-}
-interface IdMap {
-  [id: string]: string;
 }
 
 /**
@@ -494,39 +490,6 @@ export const uniqAlignLines = (lines: AlignLine[]) => {
     }
   });
   return uniqLines;
-};
-
-/**
- * Map each slide id to a new id (used when duplicating slides to preserve references).
- * @param slides Slide list
- */
-export const createSlideIdMap = (slides: Slide[]) => {
-  const slideIdMap: IdMap = Object.create(null);
-  for (const slide of slides) {
-    slideIdMap[slide.id] = nanoid(10);
-  }
-  return slideIdMap;
-};
-
-/**
-   * Map each element (and group) id to a new id when copying elements.
-   * e.g. two grouped elements keep the same new groupId after copy.
-   * @param elements Element list
-   */
-export const createElementIdMap = (elements: PPTElement[]) => {
-  const groupIdMap: IdMap = Object.create(null);
-  const elIdMap: IdMap = Object.create(null);
-  for (const element of elements) {
-    const groupId = element.groupId;
-    if (groupId && !groupIdMap[groupId]) {
-      groupIdMap[groupId] = nanoid(10);
-    }
-    elIdMap[element.id] = nanoid(10);
-  }
-  return {
-    groupIdMap,
-    elIdMap
-  };
 };
 
 /**

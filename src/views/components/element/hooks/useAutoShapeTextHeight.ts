@@ -6,7 +6,7 @@ import { flushElementSizeSync, scheduleElementSizeSync } from '@/views/Editor/Ca
 export function useAutoShapeTextHeight(
   enabled: boolean,
   elementId: string,
-  inset: TextInset,
+  inset: Readonly<TextInset>,
   contentHost?: { readonly current: HTMLElement | null },
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null)

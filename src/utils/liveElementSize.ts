@@ -196,25 +196,6 @@ const stretchLiveContents = (content: HTMLElement, width: number, height: number
   if (table instanceof HTMLTableElement) stretchLiveTable(table, width, height)
 }
 
-/** True when the element's height is text-driven (auto-height box). */
-export const autoHeightInsetSum = (el: {
-  type?: string
-  fixedHeight?: boolean
-  vertical?: boolean
-  inset?: readonly number[]
-  text?: { fixedHeight?: boolean; inset?: readonly number[] } | null
-}): number | null => {
-  if (el.type === 'text' && !el.fixedHeight && !el.vertical) {
-    const inset = el.inset || [10, 10, 10, 10]
-    return inset[0] + inset[2]
-  }
-  if (el.type === 'shape' && el.text && el.text.fixedHeight === false) {
-    const inset = el.text.inset || [10, 10, 10, 10]
-    return inset[0] + inset[2]
-  }
-  return null
-}
-
 /** Uniform table rows must remain tall enough for the content at live widths. */
 export const measureLiveTableHeight = (id: string): number | null => {
   const table = editableRoot(id)?.querySelector<HTMLTableElement>('[data-live-table] table')

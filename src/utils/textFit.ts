@@ -10,6 +10,7 @@
  * pretext uses canvas, so this only does real work in a DOM/canvas runtime;
  * callers wrap usage so a non-DOM context falls back gracefully.
  */
+import { DEFAULT_TEXT_INSET } from './textInset';
 import { layout as pretextLayout, prepare as pretextPrepare, clearCache as clearPretextCache } from '@chenglou/pretext';
 import { prepareRichInline, layoutNextRichInlineLineRange, type PreparedRichInline, type RichInlineCursor, type RichInlineLineRange } from '@chenglou/pretext/rich-inline';
 import { normalizeFittedFontSizes } from './richTextFontSize';
@@ -221,9 +222,9 @@ const parseStylePx = (value: string | undefined): number => {
  */
 export function innerBoxFromLiveStyles(
   box: HTMLElement | null | undefined,
-  el: { width: number; height: number; inset?: [number, number, number, number] },
+  el: { width: number; height: number; inset?: readonly [number, number, number, number] },
 ): { innerWidth: number; innerHeight: number } {
-  const inset = el.inset || [10, 10, 10, 10]
+  const inset = el.inset ?? DEFAULT_TEXT_INSET
   const width = parseStylePx(box?.style.width) || el.width
   const height = parseStylePx(box?.style.height) || el.height
   return {

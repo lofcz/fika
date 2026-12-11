@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_INSET } from '@/utils/textInset';
 import { bindStyles } from '@/utils/cssm'
 import styles from './BaseTextElement.module.scss'
 const cx = bindStyles(styles)
@@ -79,7 +80,7 @@ const BaseTextElement = memo((vrProps: IBaseTextElementProps) => {
     if (hasMath) void ensureMathliveReady().catch(() => {});
   }, [hasMath]);
   const { shadowStyle } = useElementShadow(elementInfo.shadow);
-  const inset = elementInfo.inset || [10, 10, 10, 10];
+  const inset = elementInfo.inset ?? DEFAULT_TEXT_INSET;
   const textFitHostRef = useRef<HTMLDivElement | null>(null);
   const { textFitPaintStyle } = useTextFit(elementInfo, undefined, textFitHostRef, {
     observeResize: target !== 'thumbnail'

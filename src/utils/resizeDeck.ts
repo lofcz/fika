@@ -1,3 +1,4 @@
+import { normalizeTextInset } from './textInset.js';
 import type { PPTElement, Slide } from '@/types/slides';
 
 export interface SlideCanvas { width: number; height: number }
@@ -102,7 +103,7 @@ function scaleTypography(el: PPTElement, scale: number) {
   const text = el.type === 'text' ? el : el.type === 'shape' ? el.text : undefined;
   if (text) {
     text.content = scalePixels(text.content, scale);
-    text.inset = (text.inset ?? [10, 10, 10, 10]).map(v => v * scale) as [number, number, number, number];
+    text.inset = normalizeTextInset(text.inset).map(v => v * scale) as [number, number, number, number];
     text.paragraphSpace = (text.paragraphSpace ?? 5);
     for (const key of ['wordSpace', 'paragraphSpace', 'placeholderFontSize', 'placeholderLayoutHeight', 'minFontSize']) scaleNumber(text, key, scale);
     if (el.type === 'text' && el.structuredText) {
