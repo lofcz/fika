@@ -24,7 +24,7 @@ for (const [index, name] of ['react', 'react-dom', 'react-dom/client', 'react/js
   execFileSync(bun, ['build', entry, '--target=browser', '--format=esm', '--define=process.env.NODE_ENV="production"', '--external=react', '--external=react-dom', '--outfile', join(temp, `${index}.js`)], { stdio: 'pipe', cwd: root })
   imports[name] = `/vendor/${index}.js`
 }
-const interruptRenderers = new Set()
+const rendererRequests = new Map()
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname)
@@ -40,9 +40,10 @@ const server = createServer(async (req, res) => {
     // Identify each editable renderer by its DOM class, independent of the
     // chunk ids and content hashes chosen for this particular build.
     if (path.endsWith('.js') && path.startsWith('/fika-assets/chunks/')) {
-      for (const kind of interruptRenderers) {
-        if (bytes.includes('editable-element-' + kind)) {
-          interruptRenderers.delete(kind)
+      for (const [kind, requests] of rendererRequests) {
+        if (!bytes.includes('editable-element-' + kind)) continue
+        requests.push(req.url)
+        if (requests.length === 1) {
           res.writeHead(503).end()
           return
         }
@@ -69,7 +70,7 @@ async function checkRendererRetries(client, mobile) {
   // A transient renderer failure must leave the rest of the slide usable.
   // The actual pointer must reach the button through the canvas selection layer.
   const renderers = ['chart', 'code', 'mermaid']
-  for (const kind of renderers) interruptRenderers.add(kind)
+  for (const kind of renderers) rendererRequests.set(kind, [])
   const beforeRetry = await client.evaluate(async mobile => {
     const box = { width: 280, height: 190, top: 150, rotate: 0 }
     const elements = [
@@ -103,7 +104,6 @@ async function checkRendererRetries(client, mobile) {
     assert.equal(position, 'absolute', 'Dragging after recovery still targets the positioned element')
     assert.equal(await keep.textContent(), 'Still editable')
   }
-  assert.equal(interruptRenderers.size, 0)
   const chart = root('chart').locator('[data-live-box] svg')
   await chart.waitFor({ state: 'visible' })
   if (!mobile) {
@@ -113,6 +113,13 @@ async function checkRendererRetries(client, mobile) {
     await chart.waitFor({ state: 'visible' })
   }
   assert.equal(await client.locator('[data-element-retry]').count(), 0)
+  for (const [kind, requests] of rendererRequests) {
+    assert.equal(requests.length, 2, `${kind} must load once, retry once, then stay cached`)
+    const [initial, retry] = requests
+    assert.match(initial, /\.[a-f0-9]{10}\.js$/)
+    assert.equal(retry, initial + '?retry=1', 'A cached module failure requires a fresh import URL')
+  }
+  rendererRequests.clear()
   assert.deepEqual(await client.evaluate(() => window.retryController.getDocument()), beforeRetry)
   await client.evaluate(() => window.retryController.destroy())
   console.log('PASS: retrying chart, code and diagram downloads keeps the slide intact on', mobile ? 'touch' : 'desktop')
