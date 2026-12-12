@@ -24,24 +24,38 @@ for (const [index, name] of ['react', 'react-dom', 'react-dom/client', 'react/js
   execFileSync(bun, ['build', entry, '--target=browser', '--format=esm', '--define=process.env.NODE_ENV="production"', '--external=react', '--external=react-dom', '--outfile', join(temp, `${index}.js`)], { stdio: 'pipe', cwd: root })
   imports[name] = `/vendor/${index}.js`
 }
+const interruptRenderers = new Set()
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname)
     if (path === '/') {
       res.setHeader('Content-Type', 'text/html')
-      res.end(`<script type="importmap">${JSON.stringify({ imports })}</script><link rel="stylesheet" href="/fika-assets/fika-embed.css"><div id="host" style="height:800px"></div><script type="module">window.fika = await import('/fika-assets/fika-embed.js')</script>`)
+      res.end(`<meta name="viewport" content="width=device-width, initial-scale=1"><script type="importmap">${JSON.stringify({ imports })}</script><link rel="stylesheet" href="/fika-assets/fika-embed.css"><div id="host" style="height:800px"></div><script type="module">window.fika = await import('/fika-assets/fika-embed.js')</script>`)
       return
     }
     const file = path.startsWith('/vendor/') ? join(temp, path.slice(8)) : join(embedDir, path.replace(/^\/fika-assets\//, ''))
     const types = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', json: 'application/json', png: 'image/png' }
     res.setHeader('Content-Type', types[file.split('.').pop()] || 'application/octet-stream')
-    res.end(await readFile(file))
+    const bytes = await readFile(file)
+    // Identify each editable renderer by its DOM class, independent of the
+    // chunk ids and content hashes chosen for this particular build.
+    if (path.endsWith('.js') && path.startsWith('/fika-assets/chunks/')) {
+      for (const kind of interruptRenderers) {
+        if (bytes.includes('editable-element-' + kind)) {
+          interruptRenderers.delete(kind)
+          res.writeHead(503).end()
+          return
+        }
+      }
+    }
+    res.end(bytes)
   } catch { res.writeHead(404).end() }
 })
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const browser = await chromium.launch({ headless: true, args: ['--no-proxy-server', '--disable-gpu'], ...(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {}) })
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
-await page.route(/^https?:\/\//, route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
+const localOnly = route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort()
+await page.route(/^https?:\/\//, localOnly)
 const errors = []
 page.on('pageerror', error => {
   errors.push(error.message)
@@ -51,6 +65,59 @@ page.on('console', msg => {
   if (msg.type() === 'error' && !msg.text().includes('test canvas fault')) console.error(msg.text())
   if (/two children with the same key/i.test(msg.text())) errors.push(msg.text())
 })
+async function checkRendererRetries(client, mobile) {
+  // A transient renderer failure must leave the rest of the slide usable.
+  // The actual pointer must reach the button through the canvas selection layer.
+  const renderers = ['chart', 'code', 'mermaid']
+  for (const kind of renderers) interruptRenderers.add(kind)
+  const beforeRetry = await client.evaluate(async mobile => {
+    const box = { width: 280, height: 190, top: 150, rotate: 0 }
+    const elements = [
+      { ...box, type: 'text', id: 'keep', left: 30, top: 20, height: 50, fixedHeight: true,
+        content: '<p>Still editable</p>', defaultColor: '#222222', defaultFontName: 'Arial' },
+      { ...box, type: 'chart', id: 'chart', left: 30, chartType: 'bar',
+        data: { labels: ['A', 'B'], legends: ['Series'], series: [[10, 20]] }, themeColors: ['#5b9bd5'] },
+      { ...box, type: 'code', id: 'code', left: 350, code: 'const n = 1', language: 'typescript',
+        theme: 'github-light', fontSize: 16, showLineNumbers: true },
+      { ...box, type: 'mermaid', id: 'mermaid', left: 670, code: 'graph TD;A-->B' },
+    ]
+    const { controller } = await window.fika.mountFika(document.getElementById('host'), {
+      assetBaseUrl: '/fika-assets', locale: 'en', document: {
+        slides: [...(mobile ? [] : [{ id: 'start', elements: [] }]), { id: 'mixed', elements }],
+      },
+    })
+    window.retryController = controller
+    return controller.getDocument()
+  }, mobile)
+  if (mobile) await client.getByText('Edit', { exact: true }).tap()
+  else await client.locator('.thumbnail-item').nth(1).click()
+  const root = kind => client.locator(mobile ? `.mobile-editable-element:has(.editable-element-${kind})` : `#editable-element-${kind}`)
+  const keep = client.locator(mobile ? '.mobile-editable-element .ProseMirror' : '#editable-element-keep .ProseMirror')
+  await keep.waitFor({ state: 'visible' })
+  for (const kind of renderers) {
+    const button = client.locator(`[data-element-retry="${kind}"]`).getByRole('button', { name: 'Try again' })
+    if (mobile) await button.tap({ timeout: 15000 })
+    else await button.click({ timeout: 15000 })
+    await root(kind).locator('[data-live-box]').waitFor({ state: 'visible' })
+    const position = await root(kind).evaluate(node => getComputedStyle(node.firstElementChild).position)
+    assert.equal(position, 'absolute', 'Dragging after recovery still targets the positioned element')
+    assert.equal(await keep.textContent(), 'Still editable')
+  }
+  assert.equal(interruptRenderers.size, 0)
+  const chart = root('chart').locator('[data-live-box] svg')
+  await chart.waitFor({ state: 'visible' })
+  if (!mobile) {
+    await client.locator('.thumbnail-item').first().click()
+    await keep.waitFor({ state: 'detached' })
+    await client.locator('.thumbnail-item').nth(1).click()
+    await chart.waitFor({ state: 'visible' })
+  }
+  assert.equal(await client.locator('[data-element-retry]').count(), 0)
+  assert.deepEqual(await client.evaluate(() => window.retryController.getDocument()), beforeRetry)
+  await client.evaluate(() => window.retryController.destroy())
+  console.log('PASS: retrying chart, code and diagram downloads keeps the slide intact on', mobile ? 'touch' : 'desktop')
+}
+
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'commit' })
   await page.waitForFunction(() => window.fika)
@@ -128,6 +195,18 @@ try {
   assert.equal(batch.receipt.parentFrameId, batch.frame.id)
   assert.deepEqual(batch.saved, [batch.frame, batch.receipt])
   console.log('PASS: selecting an inserted legacy slide renders editable text and stores tuple insets')
+  await checkRendererRetries(page, false)
+  const phone = await browser.newPage({
+    viewport: { width: 470, height: 910 }, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (Linux; Android) Chrome/158 Mobile Safari/537.36',
+  })
+  phone.on('pageerror', error => errors.push(error.message))
+  await phone.route(/^https?:\/\//, localOnly)
+  await phone.goto(page.url())
+  await phone.waitForFunction(() => window.fika)
+  await checkRendererRetries(phone, true)
+  await phone.close()
+
   const review = {
     id: 'review', name: 'Board review', cover: '', origin: 'host',
     description: 'Quarterly financial results', categories: [' Report ', 'Briefing'],

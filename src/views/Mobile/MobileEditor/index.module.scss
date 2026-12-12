@@ -21,6 +21,9 @@
 .viewport-wrapper {
   position: relative;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.01), 0 0 12px 0 rgba(0, 0, 0, 0.1);
+
+  // Mobile resize handles sit above the slide at z-index 100.
+  > [data-element-retry] { z-index: 101; }
 }
 .background {
   width: 100%;

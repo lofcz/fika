@@ -1,4 +1,4 @@
-import { Component, lazy, type ComponentType, type ErrorInfo, type LazyExoticComponent, type ReactNode } from 'react'
+import { Component, Fragment, lazy, type ComponentType, type ErrorInfo, type LazyExoticComponent, type ReactNode } from 'react'
 
 export interface RetryableLazy<P extends object> {
   Component: ComponentType<P>
@@ -121,7 +121,7 @@ export class LazyChunkBoundary extends Component<LazyChunkBoundaryProps, LazyChu
         </div>
       )
     }
-    if (this.state.attempt === 0) return this.props.children
-    return <span key={this.state.attempt} style={{ display: 'contents' }}>{this.props.children}</span>
+    // Canvas gestures address the first positioned child, including after a retry.
+    return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>
   }
 }

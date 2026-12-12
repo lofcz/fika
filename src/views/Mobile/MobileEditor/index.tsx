@@ -12,7 +12,8 @@ import useScaleElement from '@/views/Editor/Canvas/hooks/useScaleElement'
 import useRotateElement from '@/views/Editor/Canvas/hooks/useRotateElement'
 import useOperateChrome from '@/views/Editor/Canvas/hooks/useOperateChrome'
 import AlignmentLine from '@/views/Editor/Canvas/AlignmentLine'
-import MobileEditableElement from './MobileEditableElement'
+import EditableElementContent from '@/views/components/element/EditableElementContent'
+import { SlideScaleContext } from '@/types/injectKey'
 import MobileOperate from './MobileOperate'
 import SlideToolbar from './SlideToolbar'
 import ElementToolbar from './ElementToolbar'
@@ -34,6 +35,7 @@ export default function MobileEditor({ changeMode }: IMobileEditorProps) {
   const setHandleElementId = useMainStore(s => s.setHandleElementId)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const viewportWrapperRef = useRef<HTMLDivElement | null>(null)
   const [alignmentLines, setAlignmentLines] = useState<AlignmentLineProps[]>([])
   const [canvasScale, setCanvasScale] = useState(1)
   const background = currentSlide?.background
@@ -91,6 +93,7 @@ export default function MobileEditor({ changeMode }: IMobileEditorProps) {
       <Header changeMode={changeMode} />
       <div className={cx('content')} ref={contentRef} onTouchStart={handleClickBlankArea}>
         <div
+          ref={viewportWrapperRef}
           className={cx('viewport-wrapper')}
           style={{
             ...viewportStyles,
@@ -125,14 +128,18 @@ export default function MobileEditor({ changeMode }: IMobileEditorProps) {
           ))}
           <div className={cx('viewport-clip')}>
             <div className={cx('viewport')} ref={viewportRef} style={{ transform: `scale(${canvasScale})` }}>
-              {elementList.map((element, index) => (
-                <MobileEditableElement
-                  key={element.id}
-                  elementInfo={element}
-                  elementIndex={index + 1}
-                  selectElement={selectElement}
-                />
-              ))}
+              <SlideScaleContext.Provider value={canvasScale}>
+                {elementList.map((element, index) => (
+                  <div key={element.id} className="mobile-editable-element" style={{ zIndex: index + 1 }}>
+                    <EditableElementContent
+                      elementInfo={element}
+                      wrapperRef={viewportWrapperRef}
+                      selectElement={selectElement}
+                      contextmenus={() => null}
+                    />
+                  </div>
+                ))}
+              </SlideScaleContext.Provider>
             </div>
           </div>
         </div>

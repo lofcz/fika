@@ -101,6 +101,7 @@ const OPERATE_CHROME_SELECTOR = [
   '.is-editing',
   '.media-player-host',
   '.animated-image-control',
+  '[data-element-retry]',
   '.scrollbar-track',
   '.scrollbar-thumb',
   '.ruler',
@@ -974,6 +975,7 @@ const Canvas = memo(({ className, style, allowOverflow = false, mynaView }: Canv
               {elementList.map((element, index) => (
                 <EditableElement
                   key={element.id}
+                  wrapperRef={viewportWrapperRef}
                   elementInfo={element}
                   elementIndex={index + 1}
                   isMultiSelect={activeElementIdList.length > 1}

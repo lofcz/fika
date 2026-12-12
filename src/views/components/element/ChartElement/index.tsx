@@ -1,7 +1,7 @@
 import { bindStyles } from '@/utils/cssm'
 import styles from './index.module.scss'
 const cx = bindStyles(styles)
-import { useCallback, useMemo, memo, Suspense } from 'react';
+import { useCallback, useMemo, memo } from 'react';
 import { nativePointerEvent, type ReactPointerEvent } from '@/utils/canvasPointer';
 
 import { openContextmenu } from '@/utils/openContextmenu';
@@ -13,11 +13,7 @@ import { DEFAULT_CHART_LINE_COLOR } from '@/configs/chart';
 import { resolveChartElementSeriesColors, resolveChartLabelColor } from '@/utils/textContrast';
 import { useOutlineRadiusCss } from '@/views/components/element/hooks/useElementOutline';
 import ElementOutline from '@/views/components/element/ElementOutline';
-import { createRetryableLazy, LazyChunkBoundary } from '@/components/LazyChunkBoundary';
-import './Chart.module.scss';
-
-const LazyChart = createRetryableLazy(() => import('./Chart'));
-const Chart = LazyChart.Component;
+import Chart from './Chart';
 
 export type IChartElementProps = {
   elementInfo: PPTChartElement;
@@ -87,20 +83,16 @@ const ChartElement = memo((props: IChartElementProps) => {
           outline={elementInfo.outline}
         />
         <div style={{ overflow: outlineBorderRadius ? 'hidden' : undefined, borderRadius: outlineBorderRadius, width: '100%', height: '100%' }}>
-          <LazyChunkBoundary onRetry={LazyChart.reset} resetKey={elementInfo.id}>
-            <Suspense fallback={null}>
-              <Chart
-                width={elementInfo.width}
-                height={elementInfo.height}
-                type={elementInfo.chartType}
-                data={elementInfo.data}
-                themeColors={seriesColors}
-                textColor={labelColor}
-                lineColor={gridColor}
-                options={elementInfo.options}
-              />
-            </Suspense>
-          </LazyChunkBoundary>
+          <Chart
+            width={elementInfo.width}
+            height={elementInfo.height}
+            type={elementInfo.chartType}
+            data={elementInfo.data}
+            themeColors={seriesColors}
+            textColor={labelColor}
+            lineColor={gridColor}
+            options={elementInfo.options}
+          />
         </div>
       </div>
     </div>

@@ -371,11 +371,9 @@ describe('Track 2 Canvas, ProseMirror & FastDOM TextFit', () => {
     expect(editableTableSrc).toContain('initialHeight')
     expect(editableTableSrc).toContain('clampCellCoord')
 
-    const chartElSrc = readFileSync(join(root, 'src/views/components/element/ChartElement/index.tsx'), 'utf8')
     const baseChartSrc = readFileSync(join(root, 'src/views/components/element/ChartElement/BaseChartElement.tsx'), 'utf8')
-    // Blocker 9: retryable lazy + error boundary
-    expect(chartElSrc).toContain('createRetryableLazy')
-    expect(chartElSrc).toContain('LazyChunkBoundary')
+    // The editable chart is covered by real interrupted imports in e2e-embed-persistence.
+    // The presentation renderer has a separate boundary.
     expect(baseChartSrc).toContain('createRetryableLazy')
     expect(baseChartSrc).toContain('LazyChunkBoundary')
 
