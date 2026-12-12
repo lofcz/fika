@@ -25,9 +25,11 @@ for (const [index, name] of ['react', 'react-dom', 'react-dom/client', 'react/js
   imports[name] = `/vendor/${index}.js`
 }
 const rendererRequests = new Map()
+const stylesheets = new Set()
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname)
+    if (path.endsWith('.css')) stylesheets.add(path)
     if (path === '/') {
       res.setHeader('Content-Type', 'text/html')
       res.end(`<meta name="viewport" content="width=device-width, initial-scale=1"><script type="importmap">${JSON.stringify({ imports })}</script><link rel="stylesheet" href="/fika-assets/fika-embed.css"><div id="host" style="height:800px"></div><script type="module">window.fika = await import('/fika-assets/fika-embed.js')</script>`)
@@ -213,6 +215,7 @@ try {
   await phone.waitForFunction(() => window.fika)
   await checkRendererRetries(phone, true)
   await phone.close()
+  assert.deepEqual([...stylesheets], ['/fika-assets/fika-embed.css'], 'Slide renderers use the shared stylesheet')
 
   const review = {
     id: 'review', name: 'Board review', cover: '', origin: 'host',

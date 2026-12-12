@@ -25,7 +25,7 @@ function listCssFiles(dir) {
 const vendorCssFiles = listCssFiles(embedDir)
 
 if (vendorCssFiles.length === 0) {
-  console.log('No initial embed CSS chunks to merge')
+  console.log('No embed CSS chunks to merge')
   process.exit(0)
 }
 
@@ -35,11 +35,6 @@ const merged = [
 ].join('\n')
 
 writeFileSync(entryPath, merged)
-for (const filePath of vendorCssFiles) {
-  // The runtime still requests asynchronous stylesheets when their JS chunk
-  // loads. Keep a response at that URL after moving the styles into the entry.
-  if (dirname(filePath) !== embedDir) writeFileSync(filePath, '/* Styles included in fika-embed.css. */\n')
-  else rmSync(filePath)
-}
+for (const filePath of vendorCssFiles) rmSync(filePath)
 
 console.log(`Merged ${vendorCssFiles.length} embed CSS chunks into ${entryName}`)

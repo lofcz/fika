@@ -60,6 +60,9 @@ export default defineConfig({
   },
   tools: {
     htmlPlugin: false,
+    // The host loads all styles from fika-embed.css. An editor chunk must
+    // never depend on an extra stylesheet after its CSS has been merged.
+    cssExtract: { pluginOptions: { runtime: false } },
     rspack(config) {
       const shared = sharedRspack()
       config.module ??= {}

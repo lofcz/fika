@@ -104,12 +104,23 @@ function walkFiles(dir, prefix = '', acc = []) {
   return acc
 }
 
+function assertEmbedAssets(files) {
+  const orphanCss = files.filter(file => file.startsWith('dist/embed/') && file.endsWith('.css') && file !== 'dist/embed/fika-embed.css')
+  assert(orphanCss.length === 0, `unmerged embed CSS: ${orphanCss.join(', ')}`)
+  const scripts = files.filter(file => file.startsWith('dist/embed/chunks/') && file.endsWith('.js'))
+  assert(scripts.length > 0, 'missing lazy editor scripts')
+  for (const script of scripts) {
+    assert(/\.[a-f0-9]{10}\.js$/.test(script), `lazy editor script needs a content hash: ${script}`)
+  }
+}
+
 function assertOnDisk() {
   for (const rel of REQUIRED) {
     assert(existsSync(join(root, rel)), `missing ${rel} — run \`bun run build:embed\` before packing`)
   }
 
   const embedFiles = walkFiles(join(root, 'dist/embed'), 'dist/embed')
+  assertEmbedAssets(embedFiles)
   const leakedEmbed = embedFiles.filter(rel => FORBIDDEN_ARTIFACT_RE.test(rel))
   assert(
     leakedEmbed.length === 0,
@@ -145,9 +156,6 @@ function assertOnDisk() {
         css.includes('[data-animation=scale][data-state=hidden]'),
       'fika-embed.css is missing tippy transition styles — initial CSS chunks must be merged into the embed stylesheet',
     )
-
-    const orphanCss = readdirSync(dirname(embedCss)).filter(fileName => fileName.endsWith('.css') && fileName !== 'fika-embed.css')
-    assert(orphanCss.length === 0, `orphan initial embed CSS chunks present: ${orphanCss.join(', ')}`)
   }
 }
 
@@ -159,11 +167,7 @@ function assertTarball(tarball) {
   for (const rel of REQUIRED) {
     assert(files.has(rel), `tarball missing ${rel}`)
   }
-  const scripts = [...files].filter(file => file.startsWith('dist/embed/chunks/') && file.endsWith('.js'))
-  assert(scripts.length > 0, 'tarball missing lazy editor scripts')
-  for (const script of scripts) {
-    assert(/\.[a-f0-9]{10}\.js$/.test(script), `lazy editor script needs a content hash: ${script}`)
-  }
+  assertEmbedAssets([...files])
   const leakedTarball = [...files].filter(rel => FORBIDDEN_ARTIFACT_RE.test(rel))
   assert(
     leakedTarball.length === 0,
