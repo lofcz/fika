@@ -13,7 +13,12 @@ export default defineConfig({
   source: {
     tsconfigPath: sharedTsconfigPath,
     entry: {
-      'fika-embed': './src/embed/index.ts',
+      'fika-embed': {
+        // Supply a base so Rspack never emits a directory import for host
+        // bundlers. Initialize the document-relative base before the library.
+        baseUri: '/',
+        import: ['./src/embed/runtime.ts', './src/embed/index.ts'],
+      },
     },
     define: sharedSourceDefine,
   },
@@ -79,14 +84,6 @@ export default defineConfig({
       // Hosts import the stable entry but cache its lazy assets independently.
       // Never reuse an earlier release's URL for a different editor chunk.
       config.output.chunkFilename = 'chunks/[name].[contenthash:10].js'
-      // Host bundlers (Rsbuild/Rspack/Vite) parse `new URL("./", import.meta.url)`
-      // as a module request and fail with `Can't resolve './'`. Keep the ESM
-      // library shape, but do not emit import.meta.url for the runtime base URI.
-      config.output.environment = {
-        ...(typeof config.output.environment === 'object' ? config.output.environment : {}),
-        importMeta: false,
-      }
-      config.experiments = { ...config.experiments, outputModule: true }
     },
   },
 })

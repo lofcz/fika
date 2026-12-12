@@ -161,7 +161,11 @@ try {
     window.controller = controller
     return result
   })
-  assert.ok(output.workerUrls.some(url => /worker|chunks/.test(url)), 'exports start background workers')
+  assert.ok(output.workerUrls.length > 1, 'exports start background workers')
+  const workerUrl = new URL(output.workerUrls[0])
+  assert.match(workerUrl.pathname, /^\/fika-assets\/chunks\/[^/]+\.[a-f0-9]{10}\.js$/)
+  assert.equal(workerUrl.search, '')
+  assert.equal(new Set(output.workerUrls).size, 1, 'Repeated exports reuse the same cacheable worker URL')
   assert.ok(output.progress.some(p => p.phase === 'packaging' && p.progress < 1))
   assert.ok(output.progress.some(p => p.phase === 'complete' && p.progress === 1))
   assert.ok(output.progress.every(p => p.progress < 1 || p.phase === 'complete'))

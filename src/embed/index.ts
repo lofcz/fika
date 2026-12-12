@@ -100,17 +100,3 @@ export { resizeDeckSlides, type SlideCanvas } from '@/utils/resizeDeck';
 
 /** Myna design-mode capabilities and editable starter document. */
 export { createMynaDocument, MYNA_FORMATS } from '@/views/Myna/catalog'
-
-// The ESM module map in some browsers retains a failed import by URL.
-// Rspack deduplicates pending and successful chunks, so it only asks for the
-// same script again after a failure. Keep the first content-hashed URL intact.
-if (typeof __webpack_get_script_filename__ === 'function') {
-  const scriptFilename = __webpack_get_script_filename__
-  const attempts = new Map<string | number, number>()
-  __webpack_get_script_filename__ = id => {
-    const file = scriptFilename(id)
-    const attempt = attempts.get(id) ?? 0
-    attempts.set(id, attempt + 1)
-    return attempt ? `${file}?retry=${attempt}` : file
-  }
-}
