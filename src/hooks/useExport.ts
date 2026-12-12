@@ -13,7 +13,7 @@ import { outlineRadiusToPptxRectRadius, resolveShapePaintPath } from '@/utils/el
 import { getElementRange, getLineElementPath, getTableThemeColors } from '@/utils/element';
 import { type AST, toAST } from '@/utils/htmlParser';
 import { typesetImportedTex } from '@/utils/importedTex';
-import { type SvgPoints, toPoints } from '@/utils/svgPathParser';
+import { type SvgPoints, pptxPathPoints } from '@/utils/svgPathParser';
 import { LATEX_ELEMENT_FONT_SIZE, MATH_CLASS } from '@/utils/math';
 import { latexPaintScale } from '@/utils/latex';
 import { applyOmmlRunStyle, prepareLatexToOmml, stripXmlIllegalChars, tryLatexToOmmlSync } from '@/utils/latexToOmml';
@@ -2261,7 +2261,7 @@ export function createPresentationExporter(
                   x: el.width / el.viewBox[0],
                   y: el.height / el.viewBox[1]
                 };
-                const points = formatPoints(toPoints(resolveShapePaintPath(el)), scale);
+                const points = formatPoints(pptxPathPoints(resolveShapePaintPath(el)), scale);
                 let fillColor = formatColor(el.fill);
                 const gradientFill = el.gradient ? gradientToPptxFill(el.gradient) : null;
                 if (el.gradient && !gradientFill) {
@@ -2297,7 +2297,7 @@ export function createPresentationExporter(
                 }
                 const animation = animationForElement(el.id, slide.animations);
                 if (animation) options.animation = animation;
-                pptxSlide.addShape('custGeom' as pptxgen.ShapeType, options);
+                if (points.length) pptxSlide.addShape('custGeom' as pptxgen.ShapeType, options);
               }
               if (el.text) {
                 const inset = el.text.inset ?? DEFAULT_TEXT_INSET;
@@ -2351,7 +2351,8 @@ export function createPresentationExporter(
               }
             } else if (el.type === 'line') {
               const path = getLineElementPath(el);
-              const points = formatPoints(toPoints(path));
+              const points = formatPoints(pptxPathPoints(path));
+              if (!points.length) continue;
               const {
                 minX,
                 maxX,

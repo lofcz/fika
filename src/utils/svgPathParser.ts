@@ -70,3 +70,42 @@ export const getSvgPathRange = (path: string) => {
   }
 };
 export type SvgPoints = ReturnType<typeof toPoints>;
+
+// Some authoring tools repeat the sweep flag. Only try this after a strict
+// parse fails, and only for a single explicit arc with one surplus argument.
+// Compact flags, implicit arc repetitions and valid coordinates stay intact.
+function repairArcFlags(d: string) {
+  return d.replace(/[Aa][^a-df-z]*/gi, arc => {
+    const args = arc.slice(1).trim().split(/[\s,]+/);
+    if (args.length !== 8 || !/^[01]$/.test(args[4]) || args[4] !== args[5]) return arc;
+    args.splice(5, 1);
+    return arc[0] + args.join(' ') + ' ';
+  });
+}
+
+/** PowerPoint uses native geometry. Isolate damage to one independent
+ * subpath so a malformed drawing cannot prevent exporting the whole deck. */
+export function pptxPathPoints(d: string): SvgPoints {
+  try {
+    return toPoints(d);
+  } catch {
+    // Relative moves depend on the preceding position. Only absolute moves
+    // can restart the path safely after invalid geometry.
+    return d.split(/(?=M)/).flatMap(part => {
+      if (!part.trim()) return [];
+      try {
+        return toPoints(part);
+      } catch {
+        const repaired = repairArcFlags(part);
+        if (repaired !== part) {
+          try {
+            return toPoints(repaired);
+          } catch {
+            // The subpath has other invalid commands.
+          }
+        }
+        return [];
+      }
+    });
+  }
+}
