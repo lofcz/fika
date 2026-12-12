@@ -66,7 +66,8 @@ try {
     if (!serverReady) throw new Error('dev server did not start on http://127.0.0.1:5173/')
   }
 
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  // Give the five-line sample enough raster pixels to distinguish individual glyphs.
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3 })
   await page.goto(DEV_URL, { waitUntil: 'networkidle' })
   await page.getByText('Add slide').waitFor({ timeout: 90000 })
   await stripScan(page)
@@ -142,48 +143,60 @@ try {
       if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]
       return null
     }
-    const waitPaint = async () => {
-      const t0 = Date.now()
-      while (Date.now() - t0 < 12000) {
-        const host = document.querySelector('[data-thumbnail-slide]')
-        const slide = host?.querySelector('.screen-slide')
-        const spans = slide?.querySelectorAll('[style*="color"]')
-        if (slide && spans?.length) return { host, slide, timeout: false }
-        await sleep(80)
+    const state = window.__FIKA_SLIDES__.getState()
+    const slide = state.slides[state.slideIndex]
+    const code = slide.elements.find(element => element.type === 'code')
+    const sample = /function greet/.test(code.code) && /console\.log/.test(code.code)
+    // The filmstrip paints one DPR-sized canvas. Sample the element bounds in
+    // slide coordinates, so ink from the title or neighbouring elements cannot count.
+    function sampleCode() {
+      const canvas = document.querySelector('[data-thumbnail-slide] canvas[data-canvas-painted="' + CSS.escape(slide.id) + '"]')
+      if (!canvas) return null
+      const scaleX = canvas.width / state.viewportSize
+      const scaleY = canvas.height / (state.viewportSize * state.viewportRatio)
+      const left = Math.ceil(code.left * scaleX)
+      const top = Math.ceil(code.top * scaleY)
+      const width = Math.floor((code.left + code.width) * scaleX) - left
+      const height = Math.floor((code.top + code.height) * scaleY) - top
+      const raster = document.createElement('canvas')
+      raster.width = width
+      raster.height = height
+      const ctx = raster.getContext('2d', { willReadFrequently: true })
+      ctx.drawImage(canvas, -left, -top)
+      const { data } = ctx.getImageData(0, 0, width, height)
+      const hues = new Map()
+      const gutterLines = new Set()
+      let dark = 0, white = 0, chromatic = 0
+      for (let i = 0; i < width * height; i++) {
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2]
+        if (data[i * 4 + 3] < 200) continue
+        if (r + g + b < 240) dark++
+        if (Math.min(r, g, b) > 220) white++
+        if (Math.max(r, g, b) < 70) continue
+        const x = (left + i % width + 0.5) / scaleX - code.left
+        const y = (top + Math.floor(i / width) + 0.5) / scaleY - code.top
+        // Match the preview layout's 16px horizontal padding, 2.4em number
+        // column and 1em gap. Count distinct lines with dim numeral ink.
+        if (x > 16 && x < 16 + 2.4 * code.fontSize && y > 12 && y < code.height - 12) {
+          if (Math.max(r, g, b) < 165) gutterLines.add(Math.floor((y - 12) / (1.5 * code.fontSize)))
+        }
+        if (x < 16 + 3.4 * code.fontSize) continue
+        const hue = hueOf(r, g, b)
+        if (hue == null) continue
+        chromatic++
+        hues.set(hue, (hues.get(hue) || 0) + 1)
       }
-      const host = document.querySelector('[data-thumbnail-slide]')
-      return { host, slide: host?.querySelector('.screen-slide') || null, timeout: true }
+      return { canvas: { w: canvas.width, h: canvas.height }, darkShare: dark / (width * height),
+        whiteShare: white / (width * height), chromatic, hues, gutterInk: gutterLines.size }
     }
-    const { host, slide, timeout } = await waitPaint()
-    if (!slide) {
-      return { pending: true, timeout: !!timeout, chromatic: 0, hues: [], darkShare: 0, whiteShare: 0, gutterInk: 0 }
+    const start = Date.now()
+    let paint = sampleCode()
+    while ((!paint || paint.chromatic <= 20) && Date.now() - start < 15000) {
+      await sleep(80)
+      paint = sampleCode()
     }
-
-    // The thumb renders the same Shiki markup as the editor — read its spans.
-    const hues = new Map()
-    let chromatic = 0
-    for (const span of slide.querySelectorAll('[style*="color"]')) {
-      const m = (span.getAttribute('style') || '').match(/color:\s*([^;]+)/i)
-      const rgb = m ? parseColor(m[1].trim()) : null
-      if (!rgb) continue
-      const hue = hueOf(rgb[0], rgb[1], rgb[2])
-      if (hue == null) continue
-      const chars = (span.textContent || '').length
-      chromatic += chars
-      hues.set(hue, (hues.get(hue) || 0) + chars)
-    }
-
-    // Panel background: github-dark is a dark surface.
-    const panel = slide.querySelector('[class*=base-element-code], [class*=code-block], pre')
-    const bg = panel ? getComputedStyle(panel).backgroundColor : ''
-    const bgRgb = parseColor(bg)
-    const darkShare = bgRgb && bgRgb[0] + bgRgb[1] + bgRgb[2] < 240 ? 0.5 : 0
-
-    // Gutters are ::before numerals (no DOM text): the same .line-numbers
-    // container + line count in the thumb means the gutter renders there.
-    const gutterLines = slide.querySelectorAll('.line-numbers .line').length
-    const gutterInk = gutterLines
-
+    if (!paint) throw new Error('The active slide thumbnail was never painted')
+    const { canvas, darkShare, whiteShare, chromatic, hues, gutterInk } = paint
     const liveColors = [...document.querySelectorAll('[data-element-type=code] .line span[style*="color"]')].map(el => {
       const m = (el.getAttribute('style') || '').match(/color:\s*([^;]+)/i)
       return (m?.[1] || '').trim()
@@ -199,13 +212,10 @@ try {
     const overlap = thumbHues.filter(hue => [...liveHues].some(live => Math.abs(live - hue) <= 20 || Math.abs(live - hue) >= 340))
     const hasRed = thumbHues.some(hue => hue <= 40 || hue >= 340)
     const hasBlue = thumbHues.some(hue => hue >= 180 && hue <= 260)
-    const liveText = (document.querySelector('[data-element-type=code]')?.innerText || '').replace(/\s+/g, ' ')
     return {
-      pending: false,
-      timeout: !!timeout,
-      canvas: { w: 120, h: 68 },
+      canvas,
       darkShare,
-      whiteShare: 0,
+      whiteShare,
       chromatic,
       hues: thumbHues,
       liveHues: [...liveHues],
@@ -213,11 +223,11 @@ try {
       hasRed,
       hasBlue,
       gutterInk,
-      sample: /function greet/.test(liveText) && /console\.log/.test(liveText),
+      sample,
     }
   })
 
-  rec(7, 'Cover thumbnail finishes rasterizing', !proof.pending && !proof.timeout && proof.canvas?.w > 8, proof)
+  rec(7, 'Cover thumbnail finishes rasterizing', proof.canvas.w > 8 && proof.canvas.h > 8, proof)
   rec(8, 'Thumbnail code region is a dark github-dark panel', proof.darkShare > 0.35, { darkShare: proof.darkShare })
   rec(9, 'Thumbnail is not monochrome white-on-black', proof.chromatic > 20 && proof.whiteShare < 0.85, {
     chromatic: proof.chromatic,

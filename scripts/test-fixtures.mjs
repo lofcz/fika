@@ -172,6 +172,7 @@ export const e2eScripts = [
   'scripts/e2e-jan-hus-wrap.mjs',
   'scripts/e2e-chart-fidelity.mjs',
   'scripts/e2e-charts.mjs',
+  'scripts/e2e-code-preview.mjs',
   'scripts/e2e-insert-elements.mjs',
   'scripts/e2e-live-paint.mjs',
   'scripts/e2e-present-commit-drain.mjs',
