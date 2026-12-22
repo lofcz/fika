@@ -42,8 +42,8 @@
         "lucide-react": "^1.33.0",
         "markdown-it": "^15.0.0",
         "markdown-it-texmath": "^1.0.0",
-        "mathlive": "npm:@lofcz/mathlive@^0.111.5",
-        "mathml2omml-plus": "^0.6.4",
+        "mathlive": "npm:@lofcz/mathlive@^0.111.6",
+        "mathml2omml-plus": "^0.7.1",
         "mdast-util-from-markdown": "^2.0.3",
         "mdast-util-math": "^3.0.0",
         "mermaid": "^11.17.0",
@@ -55,7 +55,7 @@
         "parse5": "^8.0.1",
         "perfect-freehand": "^1.2.3",
         "pptxgenjs-plus": "^4.4.1",
-        "pptxtojson": "npm:@lofcz/pptxtojson@^2.2.9",
+        "pptxtojson": "npm:@lofcz/pptxtojson@^2.3.0",
         "prosemirror-commands": "^1.7.2",
         "prosemirror-dropcursor": "^1.8.3",
         "prosemirror-gapcursor": "^1.4.1",
@@ -120,9 +120,6 @@
         "react-dom": ">19.2.0",
       },
     },
-  },
-  "patchedDependencies": {
-    "@lofcz/pptxtojson@2.2.9": "patches/@lofcz%2Fpptxtojson@2.2.9.patch",
   },
   "packages": {
     "1dxway": ["1dxway@0.1.24", "", { "dependencies": { "kill-port-process": "^4.0.2", "smol-toml": "^1.7.1", "zod": "^4.4.3" }, "peerDependencies": { "ink": "^7.1.1", "react": "^19.2.8", "typescript": "^7.0.2" }, "bin": { "1dx": "bin/1dx.js", "1dxway": "bin/1dx.js" } }, "sha512-R1kXH14FkJ5sD2rgcL63ke6exukj1T66SSeMCygswuwiCiGndYbn938nelnZ59cgSWI3hh+a967UDeEkVqymGQ=="],
@@ -1017,7 +1014,7 @@
 
     "dunder-proto": ["dunder-proto@1.0.1", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.1", "es-errors": "^1.3.0", "gopd": "^1.2.0" } }, "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A=="],
 
-    "dwml-ts": ["dwml-ts@0.5.3", "", { "dependencies": { "entities": "^8.0.0", "txml": "^6.0.0" } }, "sha512-h7u8Ni5n4qHnbmA+nA/dVP9uFKUYe56FXAPc9Q3wiNTKknH/EKBMksjiRSwicsZun/Avn0t3W5MVwq9lksTWlw=="],
+    "dwml-ts": ["dwml-ts@0.7.1", "", { "dependencies": { "entities": "^8.0.0", "txml": "^6.0.0" } }, "sha512-kvAxxGrxpjqeacUmiu0/SbUbYpVRCIe+lb2mxadEHQza6OEyoZ7CC8ETLetkP85PFitNfUZii19s/1V7PVAseQ=="],
 
     "echarts": ["echarts@6.1.0", "", { "dependencies": { "tslib": "2.3.0", "zrender": "6.1.0" } }, "sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA=="],
 
@@ -1333,9 +1330,9 @@
 
     "math-intrinsics": ["math-intrinsics@1.1.0", "", {}, "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g=="],
 
-    "mathlive": ["@lofcz/mathlive@0.111.5", "", {}, "sha512-/WC75ItBxCSRgSKjNEdpGRyzaEL07nJSRVkcYSWh3FcKzz4CiIaoFhALfMVjgkQlary80LK9ep/gMlcSGzSIxA=="],
+    "mathlive": ["@lofcz/mathlive@0.111.6", "", {}, "sha512-2H592nIgU6nuIPKb53wpALrp9S8DHT8Pp6VVUD8QVRs8gnPSY5m0KZv8qo6R6OfP3mAzvkHKlKsC1ytkAw995Q=="],
 
-    "mathml2omml-plus": ["mathml2omml-plus@0.6.4", "", {}, "sha512-WK+MVXfv4VAPgN797wPaCnG13uc6V0IiP62c06cr9dB4a49T/udl2iubHd7tBjyS/xc5aavwuMI2fpVyP6G3EA=="],
+    "mathml2omml-plus": ["mathml2omml-plus@0.7.1", "", {}, "sha512-QfKygjJFIdBZeH33eZmsOLZO1YMLNuomjyod4hW93SHXKheFYl/FiAkxT7w0xGaOIEcpIThKoHFcvrnkikMydw=="],
 
     "md5.js": ["md5.js@1.3.5", "", { "dependencies": { "hash-base": "^3.0.0", "inherits": "^2.0.1", "safe-buffer": "^5.1.2" } }, "sha512-xitP+WxNPcTTOgnTJcrhM0xvdPepipPSf3I8EIpGKeFLjt3PlJLIDG3u8EX53ZIubkb+5U2+3rELYpEhHhzdkg=="],
 
@@ -1535,7 +1532,7 @@
 
     "pptxgenjs-plus": ["pptxgenjs-plus@4.4.1", "", { "dependencies": { "@node-projects/jszip": "^4.2.1", "@rgrove/parse-xml": "^4.2.3", "pako": "^3.0.1" } }, "sha512-aagtIWwXxinF5EdzlhBROLzCKaAMzpXBYOs/vRcJV/n9MFQJyVO8g93o6GqWzyKo3ekzwax8rzfYd6FaeHTUEw=="],
 
-    "pptxtojson": ["@lofcz/pptxtojson@2.2.9", "", { "dependencies": { "dwml-ts": "^0.5.3", "entities": "^8.0.0", "jszip": "^3.10.1", "tinycolor2": "1.6.0", "txml": "^6.0.0" } }, "sha512-1frVclIkzF1kiH/62crCXUDJ7S4H/lzywXJlZ80CL3FjySnIqwwEAaktLHESXPgEE6rY5n1LOLikhGSuuIAOfw=="],
+    "pptxtojson": ["@lofcz/pptxtojson@2.3.0", "", { "dependencies": { "dwml-ts": "^0.7.0", "entities": "^8.0.0", "jszip": "^3.10.1", "tinycolor2": "1.6.0", "txml": "^6.0.0" } }, "sha512-UISCyTIp+1bvBynRdTPeUxhiYT/kptjIKZZYtHhAEiSCzOT17x/DXyfdwNHkbk3R7Zicf/qhT08rOQl1X0fZbA=="],
 
     "preact": ["preact@10.29.8", "", { "peerDependencies": { "preact-render-to-string": ">=5" }, "optionalPeers": ["preact-render-to-string"] }, "sha512-ej2aVZ+vZ8WO7tvlQWRM9N63A0KzF9q4mWJfDUHgYaIofWY9hu74QdnQrjoPMmZi2/nZ5gN0bJCQF49xQqx09Q=="],
 

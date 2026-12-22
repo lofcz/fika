@@ -2,7 +2,6 @@ import JSZip from 'jszip';
 import { parse as parseXml } from 'txml';
 import { nanoid } from 'nanoid';
 import type { ElementSource, Note, PPTAnimation, PPTElementEffects, PPTLatexElement, TurningMode } from '@/types/slides';
-import { hfmath } from '@/components/LaTeXEditor/hfmath';
 export type { ElementSource };
 export interface SlideObjectIdentity {
   order: number;
@@ -29,6 +28,8 @@ export interface PptxMathElement {
   width: number;
   height: number;
   latex?: string;
+  /** Color of the formula, empty when it sets none. */
+  color?: string;
   picBase64?: string;
   order?: number;
 }
@@ -130,29 +131,6 @@ export function mapPptxTransitionToTurningMode(transition?: PptxSlideTransition 
 }
 
 /**
- * Normalize OMML→LaTeX quirks from real PowerPoint / pptxtojson output:
- * - NBSP → space
- * - Mathematical Alphanumeric Symbols (italic/bold/…) → ASCII
- */
-export function normalizeImportedLatex(latex: string): string {
-  return latex.replace(/\u00a0/g, ' ').replace(/[\u{1D400}-\u{1D7FF}]/gu, char => {
-    const code = char.codePointAt(0)!;
-    if (code >= 0x1D400 && code <= 0x1D419) return String.fromCharCode(65 + (code - 0x1D400));
-    if (code >= 0x1D41A && code <= 0x1D433) return String.fromCharCode(97 + (code - 0x1D41A));
-    if (code >= 0x1D434 && code <= 0x1D44D) return String.fromCharCode(65 + (code - 0x1D434));
-    if (code >= 0x1D44E && code <= 0x1D467) return String.fromCharCode(97 + (code - 0x1D44E));
-    if (code >= 0x1D468 && code <= 0x1D481) return String.fromCharCode(65 + (code - 0x1D468));
-    if (code >= 0x1D482 && code <= 0x1D49B) return String.fromCharCode(97 + (code - 0x1D482));
-    if (code >= 0x1D7CE && code <= 0x1D7D7) return String.fromCharCode(48 + (code - 0x1D7CE));
-    if (code >= 0x1D7D8 && code <= 0x1D7E1) return String.fromCharCode(48 + (code - 0x1D7D8));
-    if (code >= 0x1D7E2 && code <= 0x1D7EB) return String.fromCharCode(48 + (code - 0x1D7E2));
-    if (code >= 0x1D7EC && code <= 0x1D7F5) return String.fromCharCode(48 + (code - 0x1D7EC));
-    if (code >= 0x1D7F6 && code <= 0x1D7FF) return String.fromCharCode(48 + (code - 0x1D7F6));
-    return char;
-  }).trim();
-}
-
-/**
  * Build an editable LaTeX element from a pptxtojson math node.
  * Falls back to null when latex is missing (caller may keep the PNG).
  */
@@ -160,14 +138,8 @@ export function buildLatexElementFromMath(el: PptxMathElement, options: {
   color?: string;
   id?: string;
 } = {}): PPTLatexElement | null {
-  const latex = normalizeImportedLatex(el.latex || '');
+  const { latex } = el;
   if (!latex) return null;
-  let path = '';
-  try {
-    path = new hfmath(latex).pathd({});
-  } catch {
-    path = '';
-  }
   const width = Math.max(1, el.width || 1);
   const height = Math.max(1, el.height || 1);
   return {
@@ -179,8 +151,9 @@ export function buildLatexElementFromMath(el: PptxMathElement, options: {
     height,
     rotate: 0,
     latex,
-    path,
-    color: options.color || '#333333',
+    // Painted from its LaTeX, as after an edit: stroke paths know few commands
+    path: '',
+    color: el.color || options.color || '#333333',
     strokeWidth: 2,
     viewBox: [width, height],
     fixedRatio: true

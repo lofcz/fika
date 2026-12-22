@@ -130,8 +130,8 @@
     "lucide-react": "^1.33.0",
     "markdown-it": "^15.0.0",
     "markdown-it-texmath": "^1.0.0",
-    "mathlive": "npm:@lofcz/mathlive@^0.111.5",
-    "mathml2omml-plus": "^0.6.4",
+    "mathlive": "npm:@lofcz/mathlive@^0.111.6",
+    "mathml2omml-plus": "^0.7.1",
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-math": "^3.0.0",
     "mermaid": "^11.17.0",
@@ -145,7 +145,7 @@
     "parse5": "^8.0.1",
     "perfect-freehand": "^1.2.3",
     "pptxgenjs-plus": "^4.4.1",
-    "pptxtojson": "npm:@lofcz/pptxtojson@^2.2.9",
+    "pptxtojson": "npm:@lofcz/pptxtojson@^2.3.0",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.3",
     "prosemirror-gapcursor": "^1.4.1",
@@ -211,8 +211,5 @@
   },
   "allowScripts": {
     "@parcel/watcher@2.5.6": true
-  },
-  "patchedDependencies": {
-    "@lofcz/pptxtojson@2.2.9": "patches/@lofcz%2Fpptxtojson@2.2.9.patch"
   }
 }

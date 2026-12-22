@@ -278,6 +278,15 @@ const COMBINING_ACCENTS: Record<string, string> = {
   widetilde: '\u0303',
   dot: '\u0307',
   ddot: '\u0308',
+  dddot: '\u20DB',
+  acute: '\u0301',
+  grave: '\u0300',
+  check: '\u030C',
+  widecheck: '\u030C',
+  breve: '\u0306',
+  mathring: '\u030A',
+  overrightarrow: '\u20D7',
+  overleftarrow: '\u20D6',
 };
 
 const IGNORED_COMMANDS = new Set([
@@ -306,7 +315,7 @@ const SPACE_COMMANDS: Record<string, string> = {
 type SymbolKind = 'bin' | 'rel' | 'punct' | 'open' | 'close' | 'ord' | 'decimal-comma' | 'unary-capable';
 
 type MathNode =
-  | { type: 'group'; children: MathNode[]; braced?: boolean }
+  | { type: 'group'; children: MathNode[]; braced?: boolean; color?: string }
   | { type: 'ident'; value: string }
   | { type: 'number'; value: string }
   | { type: 'opname'; value: string }
@@ -579,6 +588,26 @@ class LatexParser {
       };
     }
 
+    // `\genfrac{(}{)}{0pt}{}{n}{k}`: a fraction, or without a bar a binomial
+    if (cmd === 'genfrac') {
+      const open = this.parseArgument();
+      const close = this.parseArgument();
+      const thickness = this.parseRawTextGroup();
+      this.parseRawTextGroup(); // style
+      const num = this.parseArgument();
+      const den = this.parseArgument();
+      return {
+        type: 'group',
+        children: [
+          open,
+          ...(/^0(?:\D|$)/.test(thickness)
+            ? [num, { type: 'symbol' as const, value: ';', kind: 'punct' as const }, den]
+            : [{ type: 'frac' as const, num, den }]),
+          close,
+        ],
+      };
+    }
+
     if (cmd === 'sqrt') {
       const index = this.parseBracketOptional();
       const body = this.parseArgument();
@@ -636,8 +665,8 @@ class LatexParser {
     }
 
     if (cmd === 'textcolor') {
-      this.parseRawTextGroup(); // color name
-      return this.parseArgument();
+      const color = tinycolor(this.parseRawTextGroup());
+      return { type: 'group', children: [this.parseArgument()], ...(color.isValid() ? { color: color.toHex().toUpperCase() } : {}) };
     }
 
     if (cmd === 'color') {
@@ -650,7 +679,7 @@ class LatexParser {
       return { type: 'space', value: ' ' };
     }
 
-    if (cmd === 'boxed' || cmd === 'cancel' || cmd === 'underline' || cmd === 'mathord' || cmd === 'mathbin' || cmd === 'mathrel' || cmd === 'mathop') {
+    if (cmd === 'boxed' || cmd === 'cancel' || cmd === 'bcancel' || cmd === 'xcancel' || cmd === 'smash' || cmd === 'overbrace' || cmd === 'underbrace' || cmd === 'underline' || cmd === 'mathord' || cmd === 'mathbin' || cmd === 'mathrel' || cmd === 'mathop') {
       return this.parseArgument();
     }
 
@@ -658,6 +687,14 @@ class LatexParser {
       const over = this.parseArgument();
       const base = this.parseArgument();
       return { type: 'group', children: [base, over] };
+    }
+
+    if (/^x(?:right|left|leftright|Right|Left|Leftright)arrow$/.test(cmd)) {
+      const below = this.parseBracketOptional();
+      const above = this.parseArgument();
+      const arrow = cmd.slice(1);
+      const base: MathNode = { type: 'symbol', value: REL_SYMBOLS[arrow] ?? '→', kind: 'rel', rawCmd: arrow };
+      return { type: 'script', base, sub: below, sup: above };
     }
 
     if (cmd === 'underset') {
@@ -687,6 +724,7 @@ class LatexParser {
 
     if (cmd === 'begin') {
       const env = this.parseRawTextGroup().trim();
+      if (env === 'array') this.parseRawTextGroup(); // column alignment
       const children = this.parseSequence(undefined, env);
       if (env === 'pmatrix' || env === 'smallmatrix') {
         return {
@@ -795,10 +833,13 @@ interface RawRun {
   subscript: boolean;
   /** Separate run bucket for non-Cambria Unicode math symbols (e.g. ℝ, ℤ, ℕ) so LibreOffice never mixes 3+ fallback fonts in one `<a:r>`. */
   isolate?: boolean;
+  /** Color of a part of the formula, from `\textcolor`, as six hex digits. */
+  color?: string;
 }
 
 interface RenderContext {
   bold: boolean;
+  color?: string;
   forceItalic?: boolean;
   script: 'normal' | 'sup' | 'sub';
 }
@@ -1016,6 +1057,7 @@ function renderSequence(nodes: MathNode[], ctx: RenderContext, out: RawRun[]): v
       superscript: ctx.script === 'sup',
       subscript: ctx.script === 'sub',
       isolate,
+      color: ctx.color,
     });
   };
 
@@ -1036,7 +1078,7 @@ function renderSequence(nodes: MathNode[], ctx: RenderContext, out: RawRun[]): v
 
     switch (node.type) {
       case 'group': {
-        renderSequence(node.children, ctx, out);
+        renderSequence(node.children, node.color ? { ...ctx, color: node.color } : ctx, out);
         break;
       }
 
@@ -1235,6 +1277,7 @@ function coalesceRuns(rawRuns: RawRun[], style: OmmlFallbackStyle): OmmlFallback
       && prev.bold === run.bold
       && prev.superscript === run.superscript
       && prev.subscript === run.subscript
+      && prev.color === run.color
     ) {
       prev.text += cleanText;
     } else {
@@ -1250,7 +1293,8 @@ function coalesceRuns(rawRuns: RawRun[], style: OmmlFallbackStyle): OmmlFallback
       fontFace: MATH_FALLBACK_FONT_FACE,
       italic: run.italic,
     };
-    if (normalizedColor) options.color = normalizedColor;
+    const color = run.color ?? normalizedColor;
+    if (color) options.color = color;
     if (fontSize) options.fontSize = fontSize;
     if (run.bold) options.bold = true;
     else if (style.bold === false) options.bold = false;

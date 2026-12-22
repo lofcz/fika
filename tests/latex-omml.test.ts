@@ -4,7 +4,6 @@ import pptxgen from 'pptxgenjs-plus'
 import { convertLatexToMathMl } from 'mathlive'
 import {
   applyOmmlRunStyle,
-  decodeMathMlEntities,
   latexToOmml,
   prepareLatexToOmml,
   stripXmlIllegalChars,
@@ -37,38 +36,7 @@ describe('OMML export sanitation', () => {
   })
 })
 
-describe('MathML HTML5 entity decoding before mml2omml', () => {
-  it('decodes HTML5 named and numeric math entities while preserving XML predefined entities', () => {
-    const input = '<mrow><mo>&ne;</mo><mo>&le;</mo><mo>&ge;</mo><mo>&minus;</mo><mo>&middot;</mo><mo>&times;</mo><mi>&pi;</mi><mi>&infin;</mi><mo>&isin;</mo><mo>&notin;</mo><mi>&Ropf;</mi><mi>&Zopf;</mi><mi>&Nopf;</mi><mi>&Qopf;</mi><mo>&setmn;</mo><mo>&lang;</mo><mo>&rang;</mo><mo>&deg;</mo><mo>&plusmn;</mo><mo>&asymp;</mo><mo>&radic;</mo><mtext>&nbsp;&thinsp;A &lt; B &amp; C &gt; &quot;D&quot; &apos;E&apos; &#60;</mtext></mrow>'
-    const decoded = decodeMathMlEntities(input)
-    expect(decoded).toContain('≠')
-    expect(decoded).toContain('≤')
-    expect(decoded).toContain('≥')
-    expect(decoded).toContain('−')
-    expect(decoded).toContain('·')
-    expect(decoded).toContain('×')
-    expect(decoded).toContain('π')
-    expect(decoded).toContain('∞')
-    expect(decoded).toContain('∈')
-    expect(decoded).toContain('∉')
-    expect(decoded).toContain('ℝ')
-    expect(decoded).toContain('ℤ')
-    expect(decoded).toContain('ℕ')
-    expect(decoded).toContain('ℚ')
-    expect(decoded).toContain('∖')
-    expect(decoded).toContain('⟨')
-    expect(decoded).toContain('⟩')
-    expect(decoded).toContain('°')
-    expect(decoded).toContain('±')
-    expect(decoded).toContain('≈')
-    expect(decoded).toContain('√')
-    expect(decoded).toContain('\u00A0\u2009')
-    // XML's 5 predefined entities stay intact and numeric `<` re-escapes cleanly
-    expect(decoded).toContain('A &lt; B &amp; C &gt; &quot;D&quot; &apos;E&apos; &lt;')
-    expect(decoded).not.toContain('&ne;')
-    expect(decoded).not.toContain('&nbsp;')
-  })
-
+describe('LaTeX to OMML', () => {
   it('emits real Unicode (never double-escaped &amp;ne;) in OMML from MathLive', async () => {
     const formulas = [
       String.raw`x \neq k\pi`,
@@ -98,6 +66,25 @@ describe('MathML HTML5 entity decoding before mml2omml', () => {
     const relOmml = tryLatexToOmmlSync(String.raw`a \leq b \geq c`)!
     expect(relOmml).toContain('≤')
     expect(relOmml).toContain('≥')
+  })
+
+  it('keeps the decimal comma, text spaces, letter styles and growing brackets', () => {
+    expect(tryLatexToOmmlSync('3{,}14')).toContain('>3,14</m:t>')
+    expect(tryLatexToOmmlSync(String.raw`\text{obsah je }S`)).toContain('<m:rPr><m:nor/></m:rPr><m:t xml:space="preserve">obsah je </m:t>')
+    expect(tryLatexToOmmlSync(String.raw`\mathrm{d}x`)).toContain('<m:sty m:val="p"/></m:rPr><m:t xml:space="preserve">d</m:t>')
+    expect(tryLatexToOmmlSync(String.raw`\left(\frac{a}{b}\right)`)).toMatch(/<m:d><m:dPr><m:begChr m:val="\("\/><m:endChr m:val="\)"\/><\/m:dPr><m:e><m:f>/)
+    expect(tryLatexToOmmlSync(String.raw`\begin{cases}x=1\\y=22\end{cases}`)).toContain('<m:mcJc m:val="left"/>')
+    expect(tryLatexToOmmlSync(String.raw`\binom{n}{k}`)).toContain('<m:type m:val="noBar"/>')
+    // The bar is over the letter, with no empty script in it
+    expect(tryLatexToOmmlSync(String.raw`\overline{AB}`)).toMatch(/<m:bar><m:barPr><m:pos m:val="top"\/><\/m:barPr><m:e><m:r>.*AB<\/m:t><\/m:r><\/m:e><\/m:bar>/)
+  })
+
+  it('writes the lines of a formula as one equation array', () => {
+    const omml = tryLatexToOmmlSync(String.raw`a=1\\b=2`)!
+    expect(validateOmmlFragment(omml)).toBeNull()
+    expect(omml.match(/<m:oMath[ >]/g)).toHaveLength(1)
+    expect(omml.match(/<m:e>/g)).toHaveLength(2)
+    expect(omml).toContain('<m:eqArr>')
   })
 })
 
@@ -138,6 +125,27 @@ describe('applyOmmlRunStyle', () => {
     )
     expect(reStyled).toMatch(/<a:rPr[^>]*sz="1600"[^>]*b="1"[^>]*i="1"/)
     expect(reStyled).toContain('<a:srgbClr val="112233"/>')
+  })
+
+  it('keeps the color of a part of the formula, its signs included', () => {
+    const styled = applyOmmlRunStyle(tryLatexToOmmlSync(String.raw`\textcolor{#C00000}{\frac{a}{b}}+\frac{c}{\textcolor{#0000FF}{d}}`)!, { color: '#193238' })
+    expect(validateOmmlFragment(styled)).toBeNull()
+    expect(styled).not.toContain('<w:')
+    const colorBefore = (text: string) => styled.slice(0, styled.indexOf(`>${text}</m:t>`)).match(/srgbClr val="(\w+)"/g)!.pop()
+    expect(colorBefore('a')).toContain('C00000')
+    expect(colorBefore('b')).toContain('C00000')
+    expect(colorBefore('+')).toContain('193238')
+    expect(colorBefore('c')).toContain('193238')
+    expect(colorBefore('d')).toContain('0000FF')
+    const bars = [...styled.matchAll(/<m:fPr>.*?srgbClr val="(\w+)".*?<\/m:fPr>/g)].map(match => match[1])
+    expect(bars).toEqual(['C00000', '193238'])
+  })
+
+  it('gives every structure properties to draw its signs with', () => {
+    const styled = applyOmmlRunStyle(tryLatexToOmmlSync(String.raw`\frac{a}{b}+x^2+\sqrt[3]{y}+\left(z\right)`)!, { fontSizePt: 20 })
+    for (const name of ['f', 'sSup', 'rad', 'd']) {
+      expect(styled).toMatch(new RegExp(`<m:${name}><m:${name}Pr>.*?<m:ctrlPr><a:rPr sz="2000"`))
+    }
   })
 })
 
@@ -239,6 +247,20 @@ describe('buildOmmlFallbackRuns', () => {
     expect(slide11Domain[0]).toMatchObject({ text: 'ℝ', options: { italic: false, fontFace: 'Cambria' } })
     expect(slide11Domain[1].text).toBe('\u00A0\\ {π/2 +\u00A0')
     expect(slide11Domain.some(r => r.text === 'ℤ')).toBe(true)
+  })
+
+  it('reads the LaTeX of imported equations', () => {
+    const text = (latex: string) => joinText(buildOmmlFallbackRuns(latex, {}))
+    expect(text(String.raw`\left(\genfrac{}{}{0pt}{}{n}{k}\right)`)).toBe('(n; k)')
+    expect(text(String.raw`\begin{array}{lr}a&b\end{array}`)).toBe('a b')
+    expect(text(String.raw`\overrightarrow{v}`)).toBe('v\u20D7')
+    expect(text(String.raw`\check{c}`)).toBe('c\u030C')
+    expect(text(String.raw`A\xrightarrow{t}B`)).toBe('A→tB')
+    // The parts of a colored numerator still need parentheses
+    const colored = buildOmmlFallbackRuns(String.raw`\frac{\textcolor{#C00000}{x+1}}{2}`, { color: '#193238' })
+    expect(joinText(colored)).toBe('(x + 1)/2')
+    expect(colored.find(run => run.text.includes('x'))?.options.color).toBe('C00000')
+    expect(colored.find(run => run.text.includes('2'))?.options.color).toBe('193238')
   })
 
   it('attaches styled ommlFallback to exported table cells for Impress compatibility', async () => {
